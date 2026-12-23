@@ -24,7 +24,7 @@ export class Stage {
   readonly sky: Sky; readonly ocean: Ocean; readonly wake: Wake; readonly yacht: YachtModel; readonly vectors = new VectorOverlay(); readonly actors: Actors;
   private sun = new THREE.DirectionalLight(0xffffff, 3); private composer: EffectComposer; private bloom: UnrealBloomPass | null = null; private renderPass: RenderPass;
   private insetRT: THREE.WebGLRenderTarget; private insetOut = new OutputPass(); private ox = 0; private oy = 0; private wx = 0; private wy = 0; private w = 1; private h = 1; private scale = 1; private times: number[] = [];
-  private preset: SkyPreset = SKIES.afternoon; private wasBaking = false; private windFrom = NaN; private dressed = false; autoScale = true;
+  private preset: SkyPreset = SKIES.afternoon; private wasBaking = false; private windFrom = NaN; private dressed = false; autoScale = true; /** consecutive checks that stayed too slow even at the smallest picture size */ slow = 0;
   onProgress: (f: number, what: string) => void = () => {};
 
   constructor(canvas: HTMLCanvasElement, private bay: Bay, quality?: Quality['name']) {
@@ -64,7 +64,7 @@ export class Stage {
   /** Lower the internal resolution when frames take too long, raise it again when there is room. */
   private govern(dt: number) {
     if (!this.autoScale || dt > 0.5) return; this.times.push(dt); if (this.times.length < 70) return;
-    const s = [...this.times].sort((a, b) => a - b), p = s[Math.floor(s.length * 0.7)]; this.times.length = 0; let k = this.scale;
+    const s = [...this.times].sort((a, b) => a - b), p = s[Math.floor(s.length * 0.7)]; this.times.length = 0; let k = this.scale; if (k <= 0.51 && p > 1 / 28) this.slow++; else this.slow = 0;
     if (p > 1 / 38) k = Math.max(0.5, k * 0.86); else if (p < 1 / 57 && k < 1) k = Math.min(1, k * 1.07); if (Math.abs(k - this.scale) > 0.01) { this.scale = k; this.resize(this.w, this.h); }
   }
   /** Move the subject on screen, as a fraction of the size, so that panels do not cover it. */

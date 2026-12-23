@@ -1,4 +1,4 @@
-import { DEG, G, KN, clamp, wrapPi } from './physics/math';
+import { DEG, G, KN, clamp, wrap360, wrapPi } from './physics/math';
 import { AutoTrim, Autopilot, JibCrew } from './physics/autopilot';
 import { Yacht, type Environment, type Obstacle } from './physics/boat';
 import { WaveField } from './physics/waves';
@@ -20,7 +20,7 @@ export interface Vessel {
 }
 export interface Mark extends Seamark { name?: string; active?: boolean }
 export interface Frame { t: number; d: Float32Array }
-const FIELDS = 31;
+const FIELDS = 33;
 
 export class Sim {
   readonly wind = new WindField(); readonly waves = new WaveField(); readonly env: Environment; readonly boat: Yacht;
@@ -126,14 +126,14 @@ export class Sim {
   }
 
   // ---- recording and replay ----
-  private record() { const b = this.boat, c = b.c, d = new Float32Array(FIELDS); d.set([b.x, b.z, b.heading, b.heel, b.heave, b.pitch, b.u, b.v, b.rudder, b.main.angle, b.jib.angle, b.main.fill, b.jib.fill, b.main.luff, b.jib.luff, b.twa, b.tws, c.jibSide, c.mainHoist, c.jibUnfurl, c.reef, b.crewY, b.jib.alpha, this.waves.time, this.vessels[0]?.x ?? 0, this.vessels[0]?.z ?? 0, this.vessels[0]?.heading ?? 0, this.vessels[0] ? 1 : 0, this.mob.active ? 1 : 0, this.mob.x, this.mob.z]); this.frames.push({ t: this.time, d }); if (this.frames.length > 24000) this.frames.splice(0, 4000); }
+  private record() { const b = this.boat, c = b.c, d = new Float32Array(FIELDS); d.set([b.x, b.z, b.heading, b.heel, b.heave, b.pitch, b.u, b.v, b.rudder, b.main.angle, b.jib.angle, b.main.fill, b.jib.fill, b.main.luff, b.jib.luff, b.twa, b.tws, c.jibSide, c.mainHoist, c.jibUnfurl, c.reef, b.crewY, b.jib.alpha, this.waves.time, this.vessels[0]?.x ?? 0, this.vessels[0]?.z ?? 0, this.vessels[0]?.heading ?? 0, this.vessels[0] ? { sail: 1, motor: 2, ship: 3 }[this.vessels[0].kind] : 0, this.mob.active ? 1 : 0, this.mob.x, this.mob.z, b.aws, b.awa]); this.frames.push({ t: this.time, d }); if (this.frames.length > 24000) this.frames.splice(0, 4000); }
   /** Everything besides the yacht at time t: sea time, first vessel, casualty. */
-  replayWorld(t: number) { const F = this.frames; let lo = 0, hi = F.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (F[m].t <= t) lo = m; else hi = m; } const a = F[lo], b = F[hi], k = clamp((t - a.t) / (b.t - a.t || 1), 0, 1), L = (i: number) => a.d[i] + (b.d[i] - a.d[i]) * k; return { wave: L(23), vx: L(24), vz: L(25), vh: a.d[26], v: a.d[27] > 0.5, mob: a.d[28] > 0.5, mx: L(29), mz: L(30) }; }
+  replayWorld(t: number) { const F = this.frames; let lo = 0, hi = F.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (F[m].t <= t) lo = m; else hi = m; } const a = F[lo], b = F[hi], k = clamp((t - a.t) / (b.t - a.t || 1), 0, 1), L = (i: number) => a.d[i] + (b.d[i] - a.d[i]) * k; return { wave: L(23), vx: L(24), vz: L(25), vh: a.d[26], v: a.d[27], mob: a.d[28] > 0.5, mx: L(29), mz: L(30) }; }
   /** Pose `out` as the yacht was at time t. */
   replayInto(out: Yacht, t: number) {
     const F = this.frames; if (F.length < 2) return false; let lo = 0, hi = F.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (F[m].t <= t) lo = m; else hi = m; }
     const a = F[lo], b = F[hi], k = clamp((t - a.t) / (b.t - a.t || 1), 0, 1), L = (i: number) => a.d[i] + (b.d[i] - a.d[i]) * k, A = (i: number) => a.d[i] + wrapPi(b.d[i] - a.d[i]) * k;
-    out.x = L(0); out.z = L(1); out.heading = A(2); out.heel = A(3); out.heave = L(4); out.pitch = L(5); out.u = L(6); out.v = L(7); out.rudder = L(8); out.main.angle = L(9); out.jib.angle = L(10); out.main.fill = L(11); out.jib.fill = L(12); out.main.luff = L(13); out.jib.luff = L(14); out.twa = A(15); out.tws = L(16); out.crewY = L(21); out.jib.alpha = L(22); out.aws = 7;
+    out.x = L(0); out.z = L(1); out.heading = A(2); out.heel = A(3); out.heave = L(4); out.pitch = L(5); out.u = L(6); out.v = L(7); out.rudder = L(8); out.main.angle = L(9); out.jib.angle = L(10); out.main.fill = L(11); out.jib.fill = L(12); out.main.luff = L(13); out.jib.luff = L(14); out.twa = A(15); out.tws = L(16); out.crewY = L(21); out.jib.alpha = L(22); out.aws = L(31); out.awa = A(32); out.depth = this.env.depth(out.x, out.z); out.twd = wrap360((out.heading + out.twa) / DEG);
     Object.assign(out.c, { ...this.boat.c, jibSide: a.d[17] >= 0 ? 1 : -1, mainHoist: L(18), jibUnfurl: L(19), reef: a.d[20] }); out.main.twist = out.twistOf('main', out.main.angle); out.jib.twist = out.twistOf('jib', out.jib.angle); return true;
   }
 }

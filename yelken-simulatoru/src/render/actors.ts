@@ -55,9 +55,11 @@ export class Actors {
   }
   private poseMan(on: boolean, x: number, z: number, at: (x: number, z: number) => number, b: { x: number; z: number }) { this.man.visible = on; if (!on) return; this.man.position.set(x, at(x, z) - 0.02, z); this.man.rotation.y = Math.atan2(b.x - x, b.z - z); const a = this.man.getObjectByName('arm'); if (a) a.rotation.z = -0.5 + 0.5 * Math.sin(this.t * 5); this.manLabel.visible = Math.hypot(b.x - x, b.z - z) > 7; }
   /** During a replay: pose the first vessel and the casualty from the recording. */
-  replay(w: { vx: number; vz: number; vh: number; v: boolean; mob: boolean; mx: number; mz: number }, at: (x: number, z: number) => number, b: { x: number; z: number }) {
-    this.traffic.forEach((t, i) => { t.g.visible = i === 0 && w.v; if (i === 0) { t.g.position.x = w.vx; t.g.position.z = w.vz; t.g.rotation.y = -w.vh; } }); this.poseMan(w.mob, w.mx, w.mz, at, b); this.ring.visible = false;
+  replay(w: { vx: number; vz: number; vh: number; v: number; mob: boolean; mx: number; mz: number }, at: (x: number, z: number) => number, b: { x: number; z: number }) {
+    for (const t of this.traffic) t.g.visible = false; for (const g of this.past) if (g) g.g.visible = false;
+    if (w.v > 0) { const t = (this.past[w.v] ??= this.build({ kind: (['sail', 'motor', 'ship'] as const)[w.v - 1], length: 11 } as Vessel)); t.g.visible = true; t.g.position.set(w.vx, w.v === 3 ? 0 : at(w.vx, w.vz) * 0.7, w.vz); t.g.rotation.set(0, -w.vh, 0, 'YXZ'); } this.poseMan(w.mob, w.mx, w.mz, at, b); this.ring.visible = false;
   }
-  endReplay() { for (const t of this.traffic) t.g.visible = true; }
+  endReplay() { for (const t of this.traffic) t.g.visible = true; for (const g of this.past) if (g) g.g.visible = false; }
+  private past: (Traffic | undefined)[] = [];
   wakes(): WakeBoat[] { return this.traffic.map(({ v }) => ({ x: v.x, z: v.z, heading: v.heading, speed: v.speed, length: v.length * 0.94, beam: v.kind === 'ship' ? 11 : 3.3, churn: v.kind === 'sail' ? 0 : 0.5 })); }
 }

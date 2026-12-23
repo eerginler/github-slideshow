@@ -118,7 +118,11 @@ button.icon:hover{border-color:var(--ink)}
 .wheel .row,.sails>.row,.engine .row,.more .row{margin-top:10px;gap:6px}
 button.small{min-height:40px;padding:6px 10px;font-size:15px}
 .sails>.row button{padding-inline:8px;flex:1 1 auto}
-.more{border-top:1px solid var(--line);margin-top:10px;padding-top:10px}
+.more{border-top:1px solid var(--line);margin-top:10px;padding-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:4px 18px;align-items:end}
+.more .seg{grid-column:1/-1}
+.more>.slider{margin-top:6px}
+.more .row button{flex:1}
+@media (max-height:1000px){.hud.more-open .inset,.hud.more-open .shows{display:none}}
 .seg>b{font:600 16px/1.2 var(--cond);display:block;margin-bottom:5px}
 .seg .opts{display:flex;gap:0;flex-wrap:wrap}
 .seg button{flex:1 1 auto;border-radius:0;margin-left:-1.5px;min-height:40px;padding:6px 10px;font-size:15px}
@@ -228,6 +232,6 @@ button.small{min-height:40px;padding:6px 10px;font-size:15px}
 .right{width:calc(100% - 28px);left:var(--l);display:flex;flex-wrap:wrap;gap:5px}.cams{display:flex;overflow-x:auto;flex:1;width:auto;order:-1;scrollbar-width:none}.cams button{flex:none;min-height:44px;padding-inline:9px}.topbar .icon:nth-child(n+2){display:none}.inset,.shows,.camhint{display:none}
 kbd,.ends{display:none}.slider+.slider{margin-top:2px}.track[role=slider]{height:32px}.wheel .row,.sails>.row,.engine .row{margin-top:5px}button.small{padding:6px 9px}
 .wheel{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:end}.wheel .row{margin:0}.wheel .row button:last-child{display:none}
-.coach{font-size:15.5px;padding:6px 10px}.keys{grid-template-columns:auto 1fr}.home .sheet{top:32%;width:100%;padding:20px 18px}.brief .sheet{padding:14px 18px 20px}.brief .end{margin:18px -18px -20px;padding:12px 18px;bottom:-20px}h1{font-size:32px}.result .main{padding:20px 18px}.hud.replay .deck{display:none}.info{max-height:30vh;overflow:auto}
+.coach{font-size:15.5px;padding:6px 10px}.keys{grid-template-columns:auto 1fr}.home .sheet{top:32%;width:100%;padding:20px 18px;background:#fffffffa/* a fully opaque full-width scroller made Chromium drop the canvas behind it */}.brief .sheet{padding:14px 18px 20px}.brief .end{margin:18px -18px -20px;padding:12px 18px;bottom:-20px}h1{font-size:32px}.result .main{padding:20px 18px}.hud.replay .deck{display:none}.info{max-height:30vh;overflow:auto}
 }
-@media (max-height:520px) and (orientation:landscape){.left{width:270px;top:var(--t)}.step .why,.shows,.inset,.camhint{display:none}.deck{grid-template-columns:200px auto 260px}.dash{grid-column:auto;order:0}.dial{width:112px;height:110px}.cell b{font-size:19px}.cell span{font-size:13px}.cells{width:auto;gap:2px}.panel{padding:6px 10px}.dash{padding:2px 8px}kbd,.ends{display:none}.home .sheet{top:0;width:min(440px,62%)}.slider+.slider{margin-top:0}.right{width:auto;left:auto}.cams{display:none}.wheel{display:block}}
+@media (max-height:520px) and (orientation:landscape){.left{width:270px;top:var(--t)}.step .why,.shows,.inset,.camhint{display:none}.deck{grid-template-columns:200px auto 260px}.dash{grid-column:auto;order:0}.dial{width:112px;height:110px}.cell b{font-size:19px}.cell span{font-size:13px}.cells{width:auto;gap:2px}.panel{padding:6px 10px}.dash{padding:2px 8px}kbd,.ends{display:none}.home .sheet{top:0;width:min(440px,62%)}.slider+.slider{margin-top:0}.right{width:204px;left:auto}.cams{display:flex;overflow-x:auto;width:204px;scrollbar-width:none}.cams button{flex:none;min-height:40px;padding-inline:9px}.wheel{display:block}}

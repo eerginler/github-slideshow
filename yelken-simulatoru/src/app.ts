@@ -34,17 +34,19 @@ export class App {
   }
   // ---- stage
   makeStage() {
-    const old = document.getElementById('sea') as HTMLCanvasElement, c = document.createElement('canvas'); c.id = 'sea'; c.setAttribute('aria-label', '3D view of the yacht'); old.replaceWith(c); this.stage?.dispose(); this.stage = new Stage(c, this.bay, this.set.quality === 'auto' ? undefined : this.set.quality); this.pointer(c); this.resize(); this.dress(); this.stage.rig.set('chase'); this.options();
+    const old = document.getElementById('sea') as HTMLCanvasElement, c = document.createElement('canvas'); c.id = 'sea'; c.setAttribute('aria-label', '3D view of the yacht'); old.replaceWith(c); this.stage?.dispose(); this.stage = new Stage(c, this.bay, this.set.quality === 'auto' ? store.get<Quality['name'] | undefined>('autoq', undefined) : this.set.quality); this.pointer(c); this.resize(); this.dress(); this.stage.rig.set('chase'); this.options();
   }
   private dress() { this.stage?.setConditions(SKIES[this.sim.cond.sky] ?? SKIES.afternoon, this.sim.waves, this.sim.cond.dir); }
   private resize() { this.stage.resize(innerWidth, innerHeight); this.frameUp(true); }
   /** Keep the yacht clear of whatever panel is open. */
-  frameUp(now = false) { const w = innerWidth, sm = w < 760; if (this.mode === 'menu') this.stage.shift(sm ? 0 : 250 / w, sm ? -0.32 : 0, now); else if (this.mode === 'brief') this.stage.shift(sm ? 0 : Math.min(390 / w, 0.5), 0, now); else this.stage.shift(0, innerHeight < 520 ? -0.05 : -0.085, now); }
+  frameUp(now = false) { const w = innerWidth, sm = w < 760; if (this.mode === 'menu') this.stage.shift(sm ? 0 : 250 / w, sm ? -0.32 : 0, now); else if (this.mode === 'brief') this.stage.shift(sm ? 0 : Math.min(390 / w, 0.5), 0, now); else this.stage.shift(0, sm && innerHeight > w ? -0.17 : innerHeight < 520 ? -0.05 : -0.085, now); }
   private options() { this.stage.vectors.wind = this.set.wind; this.stage.vectors.forces = this.set.forces; this.audio.volume = this.set.muted ? 0 : this.set.volume; this.sim.selfCentre = this.set.centre; }
   option<K extends keyof Settings>(k: K, v: Settings[K]) { this.set[k] = v; store.set('settings', this.set); if (k === 'quality') { this.makeStage(); this.camera(this.stage.rig.id); } this.options(); }
 
   // ---- state
   get live() { return this.mode === 'sail' && !this.paused && !this.replaying; }
+  /** Hints and green marks are on, unless this step asks for something that is normally wrong. */
+  get coaching() { return this.set.coach && this.live && !this.run?.prompt && !this.run?.step.quiet; }
   get shown() { return this.replaying ? this.ghost : this.sim.boat; }
   menu() {
     this.run = null; this.free = false; this.paused = false; this.endReplay(); this.mode = 'menu'; const s = this.sim; s.clear(); s.setConditions({ ...FAIR, wind: 12, sky: 'afternoon' }); s.place(-120, 220, 78, 5.5); s.autoMain = s.autoJib = true; s.holdHeading = 78 * DEG; this.demoT = 0; s.watch.onMistake = () => {}; this.jump(); this.camera('chase'); this.stage.rig.yaw = 0.95; this.hud.el.hidden = true; this.setInset('off'); this.screens.menu(); this.frameUp(true);
@@ -56,7 +58,7 @@ export class App {
     const l = this.run!.lesson; this.audio.start(); this.endReplay(); this.run = new Run(l, this.sim); this.wire(this.run); this.mode = 'sail'; this.paused = false; this.explained.clear(); this.sim.watch.onMistake = (m, f) => this.mistake(m, f); this.hud.clearToasts(); this.hud.el.hidden = false; this.screens.hide(); this.setInset(innerWidth < 760 ? 'off' : 'map'); this.run.begin(); this.sim.restartClock(); this.frameUp(); this.jump();
   }
   freeSail() {
-    this.audio.start(); this.endReplay(); this.run = null; this.free = true; this.mode = 'sail'; this.paused = false; this.explained.clear(); const s = this.sim, c = this.freeCond; s.clear(); s.setConditions(c); s.watch.onMistake = (m, f) => this.mistake(m, f); s.place(0, 150, wrap360(c.dir + 90), 4); if (this.traffic) this.addTraffic(); this.hud.layout(['sails', 'engine'], true); this.hud.clearToasts(); this.hud.el.hidden = false; this.hud.drawStep(); this.screens.hide(); this.setInset(innerWidth < 760 ? 'off' : 'map'); this.camera('chase'); this.frameUp(); this.jump();
+    this.audio.start(); this.endReplay(); this.run = null; this.free = true; this.mode = 'sail'; this.paused = false; this.explained.clear(); const s = this.sim, c = this.freeCond; s.clear(); s.setConditions(c); s.watch.onMistake = (m, f) => this.mistake(m, f); if (c.wind >= 18) { s.boat.c.reef = c.wind >= 25 ? 2 : 1; s.boat.c.jibUnfurl = c.wind >= 25 ? 0.5 : 0.75; } s.place(0, 150, wrap360(c.dir + 90), 4); if (this.traffic) this.addTraffic(); this.hud.layout(['sails', 'engine'], true); this.hud.clearToasts(); this.hud.el.hidden = false; this.hud.drawStep(); this.screens.hide(); this.setInset(innerWidth < 760 ? 'off' : 'map'); this.camera('chase'); this.frameUp(); this.jump(); if (s.boat.c.reef) this.hud.say(`You start with reef ${s.boat.c.reef} and a part-rolled genoa for this wind.`);
   }
   /** Change the weather under way without moving the yacht. */
   applyFree() { store.set('free', this.freeCond); if (this.free && this.mode === 'sail') { this.sim.setConditions(this.freeCond); this.sim.vessels.length = 0; this.sim.env.obstacles = this.sim.env.obstacles.filter((o) => o.kind !== 'vessel'); if (this.traffic) this.addTraffic(); } }
@@ -138,11 +140,14 @@ export class App {
     const n = Math.max(1, Math.ceil(dt * 60 - 0.05)), h = dt / n; for (let i = 0; i < n; i++) { if (run) this.held(h); s.step(h); if (demo) s.frames.length = 0; if (this.run && run) { this.run.tick(h); if (this.mode !== 'sail' || this.paused || this.run.prompt) break; } this.simDt += h; }
     if (Math.abs(s.boat.x - this.px) + Math.abs(s.boat.z - this.pz) > 25) this.jump(); this.px = s.boat.x; this.pz = s.boat.z;
   }
+  /** Step down when even the smallest picture is too slow: silently in the menu, with a hint while sailing. */
+  private slowCheck() { const st = this.stage; if (st.slow < 2) return; st.slow = 0; const L: Quality['name'][] = ['low', 'medium', 'high', 'ultra'], i = L.indexOf(st.q.name); if (i === 0) return; if (this.set.quality === 'auto') { store.set('autoq', L[i - 1]); if (this.mode === 'menu' || this.mode === 'brief') { this.makeStage(); this.jump(); return; } } if (!this.warned) { this.warned = true; this.hud.say('This computer is struggling with the picture. Pause and choose a lower graphics setting.'); } }
+  private warned = false;
   draw(dt: number) {
-    const s = this.sim, st = this.stage, b = this.shown, own = { x: b.x, z: b.z, heading: b.heading, speed: b.u, length: 10.4, beam: 3.3, churn: Math.max(0, b.prop) * (this.replaying ? 0 : 1) }; const at = (x: number, z: number) => s.waves.height(x, z);
+    this.slowCheck(); const s = this.sim, st = this.stage, b = this.shown, own = { x: b.x, z: b.z, heading: b.heading, speed: b.u, length: 10.4, beam: 3.3, churn: Math.max(0, b.prop) * (this.replaying ? 0 : 1) }; const at = (x: number, z: number) => s.waves.height(x, z);
     if (this.replaying) { const w = s.replayWorld(this.replaying.t); s.waves.time = w.wave; st.actors.update(s, dt, at, b); st.actors.replay(w, at, b); } else st.actors.update(s, dt, at, b);
     st.yacht.fendersOut = s.fenders; this.zoneA += ((this.set.zone || (this.run?.zone && this.mode === 'sail') ? 1 : 0) - this.zoneA) * Math.min(1, dt * 3); if (!this.replaying) st.zone(b, this.zoneA); else st.zone(b, 0);
-    if (this.mode === 'menu' || this.mode === 'brief') st.rig.yaw += dt * 0.012; const id = s.ideal, hint = this.set.coach && this.live && !s.autoMain && b.c.mainHoist > 0.5 ? id.lee * id.main : undefined;
+    if (this.mode === 'menu' || this.mode === 'brief') st.rig.yaw += dt * 0.012; const id = s.ideal, hint = this.coaching && !s.autoMain && b.c.mainHoist > 0.5 ? id.lee * id.main : undefined;
     st.frame(dt, s.waves.time, b, s.waves, s.wind, this.replaying ? [own] : [own, ...st.actors.wakes()], hint, this.simDt); this.audio.update(b, dt, this.live || (!!this.replaying && this.replaying.playing)); if (!this.hud.el.hidden) this.hud.update(dt); this.screens.update();
   }
   results() { const s = this.sim, r = this.run; return { score: r ? score(s, r) : null, time: s.time, dist: s.stats.dist / 1852, maxHeel: s.stats.maxHeel / DEG, trim: s.stats.effN > 5 ? s.stats.effSum / s.stats.effN : null, tacks: s.stats.tacks, gybes: s.stats.gybes, avg: s.time > 1 ? s.stats.dist / s.time / KN : 0 }; }
