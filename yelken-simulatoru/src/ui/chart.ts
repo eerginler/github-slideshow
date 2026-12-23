@@ -1,0 +1,56 @@
+import { DEG, KN, clamp } from '../physics/math';
+import { MAP_HALF, MAP_N, MARINA, type Bay } from '../world/bay';
+import type { Sim } from '../sim';
+
+/** Draws the bay like a nautical chart: tinted shallows, depth contours, buff land. */
+export class Chart {
+  private img: HTMLCanvasElement;
+  constructor(private bay: Bay) {
+    const n = MAP_N, c = (this.img = document.createElement('canvas')); c.width = c.height = n; const x = c.getContext('2d')!, d = x.createImageData(n, n), m = bay.map; const at = (i: number, j: number) => -m[(clamp(j, 0, n - 1) * n + clamp(i, 0, n - 1)) * 4];
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const z = at(i, j), k = (j * n + i) * 4; let r = 252, g = 254, b = 255; if (z < 0) { const hill = clamp((at(i + 1, j + 1) - at(i - 1, j - 1)) * -2.2, -16, 16); r = 240 + hill * -0.6; g = 222 - hill * 0.8; b = 168 - hill; } else if (z < 2.5) [r, g, b] = [126, 196, 221]; else if (z < 5) [r, g, b] = [165, 215, 232]; else if (z < 10) [r, g, b] = [205, 234, 243];
+      const edge = (v: number) => (z >= v) !== (at(i + 1, j) >= v) || (z >= v) !== (at(i, j + 1) >= v); if (edge(0)) [r, g, b] = [92, 78, 48]; else if (z > 0 && (edge(5) || edge(10) || edge(20))) { r -= 62; g -= 42; b -= 30; } d.data[k] = r; d.data[k + 1] = g; d.data[k + 2] = b; d.data[k + 3] = 255;
+    }
+    x.putImageData(d, 0, 0); const s = n / (2 * MAP_HALF); x.fillStyle = '#4a4238'; for (const o of bay.docks) { x.save(); x.translate((o.x + MAP_HALF) * s, (o.z + MAP_HALF) * s); x.rotate(o.a); x.fillRect(-o.hx * s, -o.hz * s, Math.max(o.hx * 2 * s, 0.8), Math.max(o.hz * 2 * s, 0.8)); x.restore(); }
+  }
+  /** Prepare a canvas for its CSS size and return a drawing context in CSS pixels. */
+  static fit(c: HTMLCanvasElement) { const r = Math.min(devicePixelRatio || 1, 2), w = c.clientWidth, h = c.clientHeight; if (c.width !== Math.round(w * r) || c.height !== Math.round(h * r)) { c.width = Math.round(w * r); c.height = Math.round(h * r); } const x = c.getContext('2d')!; x.setTransform(r, 0, 0, r, 0, 0); return { x, w, h }; }
+  private view = { cx: 0, cz: 0, s: 1, w: 1, h: 1 };
+  toScreen(wx: number, wz: number): [number, number] { const v = this.view; return [(wx - v.cx) * v.s + v.w / 2, (wz - v.cz) * v.s + v.h / 2]; }
+  base(x: CanvasRenderingContext2D, w: number, h: number, cx: number, cz: number, span: number) {
+    const s = Math.min(w, h) / span; this.view = { cx, cz, s, w, h }; x.fillStyle = '#fcfeff'; x.fillRect(0, 0, w, h); x.imageSmoothingEnabled = true; const [ox, oy] = this.toScreen(-MAP_HALF, -MAP_HALF), L = 2 * MAP_HALF * s; x.drawImage(this.img, ox, oy, L, L);
+    // graticule and soundings, spaced for the scale
+    const g = [10, 20, 50, 100, 200, 500, 1000].find((q) => q * s > 62) ?? 1000, x0 = Math.ceil((cx - w / 2 / s) / g) * g, z0 = Math.ceil((cz - h / 2 / s) / g) * g; x.strokeStyle = 'rgba(28,111,214,.13)'; x.lineWidth = 1; for (let a = x0; a < cx + w / 2 / s; a += g) { const [p] = this.toScreen(a, 0); x.beginPath(); x.moveTo(p, 0); x.lineTo(p, h); x.stroke(); } for (let a = z0; a < cz + h / 2 / s; a += g) { const [, p] = this.toScreen(0, a); x.beginPath(); x.moveTo(0, p); x.lineTo(w, p); x.stroke(); }
+    x.font = '500 13px "Barlow Semi Condensed", Barlow, system-ui, sans-serif'; x.fillStyle = 'rgba(11,43,51,.42)'; x.textAlign = 'center'; for (let a = x0; a < cx + w / 2 / s; a += g) for (let b = z0; b < cz + h / 2 / s; b += g) { const jx = a + g * 0.5, jz = b + g * (0.32 + 0.36 * Math.abs(Math.sin(a * 0.013 + b * 0.029))), d = this.bay.depth(jx, jz); if (d < 0.5 || Math.abs(jx) > MAP_HALF || Math.abs(jz) > MAP_HALF) continue; const [p, q] = this.toScreen(jx, jz); x.fillText(d < 10 ? d.toFixed(1) : d.toFixed(0), p, q); }
+    // docks redrawn sharp when zoomed in
+    if (s > 0.25) { x.fillStyle = '#6a5c48'; for (const o of this.bay.docks) { const [a, b] = this.toScreen(o.x, o.z); x.save(); x.translate(a, b); x.rotate(o.a); x.fillRect(-o.hx * s, -o.hz * s, o.hx * 2 * s, o.hz * 2 * s); x.restore(); } x.fillStyle = '#8b8f92'; for (const o of this.bay.berthed) { const [a, b] = this.toScreen(o.x, o.z); if (a < -9 || b < -9 || a > w + 9 || b > h + 9) continue; hull(x, a, b, o.a * DEG, Math.max(o.len * s, 3), '#9aa0a3', ''); } for (const [lx, c] of [[562, '#c8102e'], [MARINA.east + 6, '#00843d']] as const) { const [a, b] = this.toScreen(lx, MARINA.southZ); x.fillStyle = c; x.beginPath(); x.arc(a, b, 4, 0, 7); x.fill(); } }
+  }
+  scaleBar(x: CanvasRenderingContext2D, h: number) { const s = this.view.s, m = [20, 50, 100, 200, 500, 1000].find((q) => q * s > 44) ?? 1000; x.strokeStyle = '#0b2b33'; x.lineWidth = 2; x.beginPath(); x.moveTo(12, h - 16); x.lineTo(12, h - 11); x.lineTo(12 + m * s, h - 11); x.lineTo(12 + m * s, h - 16); x.stroke(); text(x, `${m} m`, 16, h - 18, '#0b2b33', 'left', 13); }
+  windArrow(x: CanvasRenderingContext2D, px: number, py: number, fromDeg: number, kn: number) { x.save(); x.translate(px, py); x.rotate((fromDeg + 180) * DEG); x.strokeStyle = x.fillStyle = '#1c6fd6'; x.lineWidth = 3; x.beginPath(); x.moveTo(0, 14); x.lineTo(0, -8); x.stroke(); x.beginPath(); x.moveTo(0, -17); x.lineTo(7, -4); x.lineTo(-7, -4); x.fill(); x.restore(); text(x, `${kn.toFixed(0)} kn`, px, py + 32, '#1555a8', 'center', 13, 600); }
+
+  /** Live chart following the yacht. */
+  live(c: HTMLCanvasElement, s: Sim, zoom: number) {
+    const { x, w, h } = Chart.fit(c); if (w < 20) return; const b = s.boat; let span = 420 * zoom, cx = b.x, cz = b.z; const m = s.marks.find((q) => q.active) ?? (s.mob.active ? s.mob : null); if (m) { const d = Math.max(Math.abs(m.x - b.x), Math.abs(m.z - b.z)); span = clamp(d * 2 + 70, 110, 1400) * zoom; cx = (b.x + m.x) / 2; cz = (b.z + m.z) / 2; span = Math.max(d * 1.25 + 70, 110) * zoom; }
+    this.base(x, w, h, cx, cz, span); const F = s.frames; if (F.length > 2) { x.strokeStyle = '#d6127e'; x.lineWidth = 2; x.beginPath(); const n0 = Math.max(0, F.length - 2400); for (let i = n0; i < F.length; i += 5) { const [a, q] = this.toScreen(F[i].d[0], F[i].d[1]); i === n0 || Math.hypot(F[i].d[0] - F[i - 5].d[0], F[i].d[1] - F[i - 5].d[1]) > 15 ? x.moveTo(a, q) : x.lineTo(a, q); } x.stroke(); }
+    this.things(x, s); const [a, q] = this.toScreen(b.x, b.z), L = Math.max(10.4 * this.view.s, 17); x.strokeStyle = 'rgba(11,43,51,.6)'; x.setLineDash([4, 4]); x.lineWidth = 1.5; x.beginPath(); x.moveTo(a, q); x.lineTo(a + b.velX * 40 * this.view.s, q + b.velZ * 40 * this.view.s); x.stroke(); x.setLineDash([]); hull(x, a, q, b.heading, L, '#fff', '#0b2b33', b.c.mainHoist > 0.3 ? b.main.angle : undefined);
+    this.scaleBar(x, h); this.windArrow(x, w - 26, 26, b.twd, b.tws / KN);
+  }
+  things(x: CanvasRenderingContext2D, s: Sim) {
+    for (const m of s.marks) { const [a, b] = this.toScreen(m.x, m.z); x.fillStyle = m.kind === 'race2' ? '#e0ac00' : '#e8490f'; x.beginPath(); x.arc(a, b, m.active ? 7 : 5, 0, 7); x.fill(); if (m.active) { x.strokeStyle = '#e8490f'; x.lineWidth = 2; x.beginPath(); x.arc(a, b, 12, 0, 7); x.stroke(); } }
+    for (const v of s.vessels) { const [a, b] = this.toScreen(v.x, v.z); x.strokeStyle = 'rgba(200,16,46,.75)'; x.lineWidth = 1.5; x.beginPath(); x.moveTo(a, b); x.lineTo(a + Math.sin(v.heading) * v.speed * 40 * this.view.s, b - Math.cos(v.heading) * v.speed * 40 * this.view.s); x.stroke(); hull(x, a, b, v.heading, Math.max(v.length * this.view.s, 15), '#ffd3c4', '#8c1020', v.kind === 'sail' ? v.boom : undefined); }
+    if (s.mob.active && !s.mob.recovered) { const [a, b] = this.toScreen(s.mob.x, s.mob.z); x.fillStyle = '#c8102e'; x.beginPath(); x.arc(a, b, 6, 0, 7); x.fill(); x.strokeStyle = '#c8102e'; x.lineWidth = 2; x.beginPath(); x.arc(a, b, 12, 0, 7); x.stroke(); }
+  }
+  /** Whole track after a lesson, coloured by speed, with numbered mistake pins. Returns pin positions. */
+  track(c: HTMLCanvasElement, s: Sim, sel: number, at?: number) {
+    const { x, w, h } = Chart.fit(c); if (w < 20) return []; const F = s.frames; let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; const add = (a: number, b: number) => { x0 = Math.min(x0, a); x1 = Math.max(x1, a); z0 = Math.min(z0, b); z1 = Math.max(z1, b); }; for (let i = 0; i < F.length; i += 5) add(F[i].d[0], F[i].d[1]); for (const m of s.marks) add(m.x, m.z); for (const m of s.watch.list) add(m.x, m.z); if (!F.length) add(s.boat.x, s.boat.z);
+    const k = Math.min(w, h), span = Math.max((x1 - x0) * (k / w), (z1 - z0) * (k / h), 60) * 1.28; this.base(x, w, h, (x0 + x1) / 2, (z0 + z1) / 2, span); x.lineWidth = 4; x.lineCap = 'round';
+    for (let i = 5; i < F.length; i += 5) { if (Math.hypot(F[i].d[0] - F[i - 5].d[0], F[i].d[1] - F[i - 5].d[1]) > 15) continue; const a = this.toScreen(F[i - 5].d[0], F[i - 5].d[1]), b = this.toScreen(F[i].d[0], F[i].d[1]); x.strokeStyle = speedColour(Math.abs(F[i].d[6]) / KN); x.beginPath(); x.moveTo(...a); x.lineTo(...b); x.stroke(); }
+    this.things(x, { ...s, marks: s.marks, vessels: [], mob: s.mob } as unknown as Sim); if (F.length) { const [a, b] = this.toScreen(F[0].d[0], F[0].d[1]); x.fillStyle = '#0b2b33'; x.beginPath(); x.arc(a, b, 5, 0, 7); x.fill(); text(x, 'Start', a + 9, b + 5, '#0b2b33', 'left', 13, 600); }
+    const pins: { x: number; y: number }[] = []; s.watch.list.forEach((m, i) => { let [a, b] = this.toScreen(m.x, m.z); b -= 15; for (const p of pins) if (Math.hypot(p.x - a, p.y - b) < 23) a = p.x + 23; pins.push({ x: a, y: b }); x.fillStyle = i === sel ? '#0b2b33' : '#c8102e'; x.beginPath(); x.arc(a, b, 11.5, 0, 7); x.fill(); x.beginPath(); x.moveTo(a - 6, b + 8); x.lineTo(a + 6, b + 8); x.lineTo(a, b + 16); x.fill(); text(x, String(i + 1), a, b + 5, '#fff', 'center', 14, 700); });
+    if (at !== undefined && F.length > 1) { let i = F.findIndex((f) => f.t >= at); if (i < 0) i = F.length - 1; const [a, b] = this.toScreen(F[i].d[0], F[i].d[1]); hull(x, a, b, F[i].d[2], 24, '#fff', '#0b2b33', F[i].d[9]); }
+    this.scaleBar(x, h); this.windArrow(x, w - 28, 26, s.cond.dir, s.cond.wind); return pins;
+  }
+}
+export const speedColour = (kn: number) => { const t = clamp(kn / 7, 0, 1), A = [[190, 60, 40], [232, 150, 20], [20, 140, 90], [8, 96, 160]], i = Math.min(Math.floor(t * 3), 2), f = t * 3 - i; return `rgb(${A[i].map((v, k) => Math.round(v + (A[i + 1][k] - v) * f)).join(',')})`; };
+function text(x: CanvasRenderingContext2D, t: string, a: number, b: number, c: string, al: CanvasTextAlign, sz: number, w = 500) { x.font = `${w} ${sz}px "Barlow Semi Condensed", Barlow, system-ui, sans-serif`; x.textAlign = al; x.lineWidth = 3; x.strokeStyle = c === '#fff' ? 'transparent' : 'rgba(255,255,255,.85)'; if (c !== '#fff') x.strokeText(t, a, b); x.fillStyle = c; x.fillText(t, a, b); }
+export function hull(x: CanvasRenderingContext2D, a: number, b: number, hd: number, L: number, fill: string, line: string, boom?: number) { x.save(); x.translate(a, b); x.rotate(hd); const k = L / 2, w = L * 0.16; x.beginPath(); x.moveTo(0, -k); x.bezierCurveTo(w * 0.9, -k * 0.4, w * 1.25, k * 0.2, w * 0.95, k); x.lineTo(-w * 0.95, k); x.bezierCurveTo(-w * 1.25, k * 0.2, -w * 0.9, -k * 0.4, 0, -k); x.fillStyle = fill; x.fill(); if (line) { x.strokeStyle = line; x.lineWidth = 1.6; x.stroke(); } if (boom !== undefined) { x.strokeStyle = '#e8490f'; x.lineWidth = 2.4; x.beginPath(); x.moveTo(0, -k * 0.2); x.lineTo(Math.sin(boom) * L * 0.44, -k * 0.2 + Math.cos(boom) * L * 0.44); x.stroke(); } x.restore(); }

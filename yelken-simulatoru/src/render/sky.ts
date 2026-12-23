@@ -4,7 +4,7 @@ import { Pass } from './fft';
 
 /** Direction <-> dome texture mapping. Rows are concentrated near the horizon, where clouds matter. */
 export const SKY_GLSL = /* glsl */ `
-vec2 skyUV(vec3 d){ float e = clamp(d.y, 0.0, 1.0); return vec2(atan(d.x, -d.z)*0.15915494 + 0.5, sqrt(e)); }
+vec2 skyUV(vec3 d){ float e = clamp(d.y, 0.0, 1.0); return vec2(atan(d.x, -d.z)*0.15915494 + 0.5, sqrt(asin(e)*0.63661977)); }
 `;
 
 const ATMOS = /* glsl */ `
@@ -55,7 +55,7 @@ float cloud(vec3 p, bool fine){
 }
 float hg(float m, float g){ return 0.0796*(1.0-g*g)/pow(1.0+g*g-2.0*g*m, 1.5); }
 void main(){
-  float az = (vUv.x - 0.5)*6.28318531, sy = vUv.y*vUv.y, cy = sqrt(max(1.0 - sy*sy, 0.0));
+  float az = (vUv.x - 0.5)*6.28318531, sy = sin(vUv.y*vUv.y*1.57079633), cy = sqrt(max(1.0 - sy*sy, 0.0));
   vec3 d = vec3(sin(az)*cy, sy, -cos(az)*cy);
   vec3 sky = atmosphere(d), col = vec3(0.0); float T = 1.0;
   // thin high cirrus

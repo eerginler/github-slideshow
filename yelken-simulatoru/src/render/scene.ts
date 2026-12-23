@@ -16,14 +16,15 @@ import { buildMarina, buildTerrain, buildVillage } from './terrain';
 import { VectorOverlay } from './vectors';
 import { Wake, type WakeBoat } from './wake';
 import { YachtModel, simpleBoat } from './yacht';
+import { Actors } from './actors';
 
 export class Stage {
   readonly renderer: THREE.WebGLRenderer; readonly scene = new THREE.Scene(); readonly q: Quality;
   readonly rig: CameraRig; readonly inset: CameraRig; insetOn = false;
-  readonly sky: Sky; readonly ocean: Ocean; readonly wake: Wake; readonly yacht: YachtModel; readonly vectors = new VectorOverlay();
+  readonly sky: Sky; readonly ocean: Ocean; readonly wake: Wake; readonly yacht: YachtModel; readonly vectors = new VectorOverlay(); readonly actors: Actors;
   private sun = new THREE.DirectionalLight(0xffffff, 3); private composer: EffectComposer; private bloom: UnrealBloomPass | null = null; private renderPass: RenderPass;
-  private insetRT: THREE.WebGLRenderTarget; private w = 1; private h = 1; private scale = 1; private times: number[] = [];
-  private preset: SkyPreset = SKIES.afternoon; private wasBaking = false; autoScale = true;
+  private insetRT: THREE.WebGLRenderTarget; private insetOut = new OutputPass(); private ox = 0; private oy = 0; private wx = 0; private wy = 0; private w = 1; private h = 1; private scale = 1; private times: number[] = [];
+  private preset: SkyPreset = SKIES.afternoon; private wasBaking = false; private windFrom = NaN; private dressed = false; autoScale = true;
   onProgress: (f: number, what: string) => void = () => {};
 
   constructor(canvas: HTMLCanvasElement, private bay: Bay, quality?: Quality['name']) {
@@ -33,13 +34,13 @@ export class Stage {
     this.rig = new CameraRig(new THREE.PerspectiveCamera(50, 1, 0.4, 20000)); this.inset = new CameraRig(new THREE.PerspectiveCamera(50, 1.5, 0.4, 20000)); this.inset.set('top'); this.rig.set('chase');
     this.sky = new Sky(r, this.q.sky, this.q.skySteps); this.wake = new Wake(this.q.wake, 128); this.ocean = new Ocean(r, bay, this.sky, this.wake, this.q); this.wake.clear(r, 0, 0);
     this.scene.add(this.sky.dome, this.ocean.mesh, buildTerrain(bay, this.q), buildVillage(bay), buildMarina(bay));
-    const ref = { dir: this.sky.sunDir, color: this.sky.sunColor }; this.yacht = new YachtModel(ref); this.scene.add(this.yacht.group, this.vectors.group);
+    const ref = { dir: this.sky.sunDir, color: this.sky.sunColor }; this.yacht = new YachtModel(ref); this.actors = new Actors(ref); this.scene.add(this.yacht.group, this.vectors.group, this.actors.group);
     const s = this.sun; s.castShadow = true; s.shadow.mapSize.set(this.q.shadow, this.q.shadow); s.shadow.bias = -0.0004; s.shadow.normalBias = 0.035; const c = s.shadow.camera; c.left = c.bottom = -15; c.right = c.top = 15; c.near = 10; c.far = 130; this.scene.add(s, s.target);
     this.scene.fog = new THREE.FogExp2(0xffffff, 0.0001);
     this.berthed();
     const rt = new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType, samples: this.q.msaa }); this.composer = new EffectComposer(r, rt); this.renderPass = new RenderPass(this.scene, this.rig.cam); this.composer.addPass(this.renderPass);
     if (this.q.bloom) { this.bloom = new UnrealBloomPass(new THREE.Vector2(16, 16), 0.16, 0.55, 1.35); this.composer.addPass(this.bloom); } this.composer.addPass(new OutputPass());
-    this.insetRT = new THREE.WebGLRenderTarget(16, 16, { samples: 2 });
+    this.insetRT = new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType, samples: 2 }); this.insetOut.renderToScreen = true;
   }
 
   private berthed() {
@@ -52,7 +53,8 @@ export class Stage {
   }
 
   setConditions(sky: SkyPreset, waves: WaveField, windFrom: number) {
-    this.preset = sky; this.bay.updateShelter(windFrom); this.ocean.uploadMap(); this.ocean.setSea(waves, windFrom); this.sky.set(sky); this.wasBaking = true;
+    if (windFrom !== this.windFrom) { this.windFrom = windFrom; this.bay.updateShelter(windFrom); this.ocean.uploadMap(); } this.ocean.setSea(waves, windFrom); if (sky === this.preset && this.dressed) return;
+    this.dressed = true; this.preset = sky; this.sky.set(sky); this.wasBaking = true;
     const s = this.sky; this.sun.color.copy(s.sunColor).multiplyScalar(1 / Math.max(s.sunColor.r, 1e-3)); this.sun.intensity = s.sunColor.r * 0.95; this.renderer.toneMappingExposure = sky.exposure;
   }
 
@@ -65,16 +67,18 @@ export class Stage {
     const s = [...this.times].sort((a, b) => a - b), p = s[Math.floor(s.length * 0.7)]; this.times.length = 0; let k = this.scale;
     if (p > 1 / 38) k = Math.max(0.5, k * 0.86); else if (p < 1 / 57 && k < 1) k = Math.min(1, k * 1.07); if (Math.abs(k - this.scale) > 0.01) { this.scale = k; this.resize(this.w, this.h); }
   }
+  /** Move the subject on screen, as a fraction of the size, so that panels do not cover it. */
+  shift(x: number, y: number, now = false) { this.wx = x; this.wy = y; if (now) { this.ox = x; this.oy = y; } }
   get renderScale() { return this.scale; }
 
   /** Returns false while the sky is still being computed. */
   bakeStep(n = 1) { if (this.sky.ready) { if (this.wasBaking) this.skyDone(); return true; } const f = this.sky.bake(n); this.onProgress(f, 'Rendering the sky'); if (f >= 1) this.skyDone(); return f >= 1; }
   private skyDone() { this.wasBaking = false; this.scene.environment = this.sky.env; this.scene.environmentIntensity = 0.95; const f = this.scene.fog as THREE.FogExp2; f.color.copy(this.sky.horizon).multiplyScalar(0.92); f.density = 0.000085 * (0.6 + this.preset.haze * 0.55); this.ocean.mat.uniforms.uFogP.value.x = f.density * 1.02; }
 
-  frame(dt: number, t: number, b: Yacht, waves: WaveField, wind: WindField, wakeBoats: WakeBoat[], ideal?: number) {
+  frame(dt: number, t: number, b: Yacht, waves: WaveField, wind: WindField, wakeBoats: WakeBoat[], ideal?: number, simDt = dt) {
     const r = this.renderer; this.govern(dt); this.bakeStep(1);
-    this.yacht.update(b, t, dt, ideal); const at = (x: number, z: number) => waves.height(x, z); this.rig.tell = this.inset.tell = this.yacht.tellPoint(1); this.rig.update(b, this.yacht.group, dt, at); this.vectors.update(b, this.yacht.group);
-    this.wake.update(r, dt, b.x, b.z, wakeBoats);
+    this.yacht.update(b, t, simDt, ideal); const at = (x: number, z: number) => waves.height(x, z); this.rig.tell = this.inset.tell = this.yacht.tellPoint(1); this.ox += (this.wx - this.ox) * Math.min(1, dt * 5); this.oy += (this.wy - this.oy) * Math.min(1, dt * 5); this.rig.cam.setViewOffset(this.w, this.h, -this.ox * this.w, -this.oy * this.h, this.w, this.h); this.rig.update(b, this.yacht.group, dt, at); this.vectors.update(b, this.yacht.group);
+    if (simDt > 0) this.wake.update(r, simDt, b.x, b.z, wakeBoats);
     const s = this.sun; s.target.position.set(b.x, 5.5, b.z); s.position.copy(s.target.position).addScaledVector(this.sky.sunDir, 60);
     const cam = this.rig.cam; this.yacht.helmsman.visible = !this.rig.aboardAft; this.ocean.update(waves, wind, this.wake, cam);
     r.getDrawingBufferSize(this.ocean.mat.uniforms.uRes.value); const flat = this.rig.id === 'top';
@@ -87,8 +91,13 @@ export class Stage {
     const r = this.renderer, el = document.getElementById('inset'); if (!el) return; const a = el.getBoundingClientRect(), c = r.domElement.getBoundingClientRect(); if (a.width < 20) return;
     this.inset.cam.aspect = a.width / a.height; this.inset.cam.updateProjectionMatrix(); this.inset.update(b, this.yacht.group, dt, at); this.yacht.helmsman.visible = !this.inset.aboardAft;
     const u = this.ocean.mat.uniforms; u.uHasRefl.value = 0; u.uCenter.value.set(this.inset.cam.position.x, 0, this.inset.cam.position.z);
-    r.setScissorTest(true); const x = a.left - c.left, y = c.bottom - a.bottom; r.setViewport(x, y, a.width, a.height); r.setScissor(x, y, a.width, a.height); const ac = r.autoClear; r.autoClear = false; r.clear(true, true, false); r.render(this.scene, this.inset.cam); r.autoClear = ac;
+    const k = Math.min(r.getPixelRatio(), 1.5), iw = Math.round(a.width * k), ih = Math.round(a.height * k); if (this.insetRT.width !== iw || this.insetRT.height !== ih) this.insetRT.setSize(iw, ih);
+    r.setRenderTarget(this.insetRT); r.clear(); r.render(this.scene, this.inset.cam); r.setRenderTarget(null);
+    r.setScissorTest(true); const x = a.left - c.left, y = c.bottom - a.bottom; r.setViewport(x, y, a.width, a.height); r.setScissor(x, y, a.width, a.height); this.insetOut.render(r, this.insetRT, this.insetRT, dt, false);
     r.setScissorTest(false); r.setViewport(0, 0, this.w, this.h); this.yacht.helmsman.visible = true; void waves; void wind;
   }
+  /** No-go sector painted on the water: wind direction in degrees, opacity 0..1. */
+  zone(b: Yacht, opacity: number) { const u = this.ocean.mat.uniforms, a = b.twd * DEG; u.uBoatP.value.set(b.x, b.z); u.uZone.value.set(Math.sin(a), -Math.cos(a), Math.cos(40 * DEG), opacity); }
+  dispose() { this.composer.dispose(); this.renderer.dispose(); this.renderer.forceContextLoss(); }
   recentre(x: number, z: number) { this.wake.clear(this.renderer, x, z); }
 }

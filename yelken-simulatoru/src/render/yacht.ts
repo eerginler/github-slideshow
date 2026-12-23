@@ -123,16 +123,21 @@ function sailMaterial(main: boolean, sun: { dir: THREE.Vector3; color: THREE.Col
     if (main) {
       for (const v of [0.14, 0.32, 0.5, 0.68, 0.85]) { const y = h * (1 - v); c.fillStyle = 'rgba(165,162,150,.55)'; c.fillRect(0, y - 9, w, 18); c.strokeStyle = 'rgba(95,90,80,.6)'; c.strokeRect(0, y - 9, w, 18); }
       for (const v of [0.14, 0.28]) for (let i = 1; i < 6; i++) { c.fillStyle = '#7e2a22'; c.beginPath(); c.arc((i * w) / 6, h * (1 - v) + 26, 8, 0, 7); c.fill(); }
-      c.fillStyle = '#17324d'; c.font = '600 128px Arial, sans-serif'; c.textAlign = 'center'; c.fillText('TR 351', w * 0.47, h * 0.42);
       // draft stripes used to judge sail shape
       for (const v of [0.4, 0.62]) { c.fillStyle = 'rgba(25,45,70,.75)'; c.fillRect(0, h * (1 - v) - 60, w, 10); }
     } else { c.fillStyle = '#1b3b5c'; c.fillRect(w - 74, 0, 58, h); c.fillRect(0, h - 74, w, 74); for (const v of [0.4, 0.62]) { c.fillStyle = 'rgba(25,45,70,.65)'; c.fillRect(0, h * (1 - v), w - 80, 9); } }
   });
   const m = new THREE.MeshStandardMaterial({ map: tex, side: THREE.DoubleSide, roughness: 0.72, metalness: 0 });
+  // the sail number is drawn separately so that it reads the right way round on both sides
+  const num = canvasTex(512, 160, (c, w, h) => { c.clearRect(0, 0, w, h); c.fillStyle = '#17324d'; c.font = '600 128px Arial, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('TR 351', w / 2, h / 2); });
+  m.customProgramCacheKey = () => (main ? 'main' : 'genoa');
   m.onBeforeCompile = (s) => {
+    if (main) { s.uniforms.uNum = { value: num }; }
     s.uniforms.uSunD = { value: sun.dir }; s.uniforms.uSunC = { value: sun.color };
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWn2;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvWn2 = mat3(modelMatrix)*objectNormal;');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uSunD, uSunC; varying vec3 vWn2;')
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uSunD, uSunC; varying vec3 vWn2;' + (main ? '\nuniform sampler2D uNum;' : ''))
+      .replace('#include <map_fragment>', main ? `#include <map_fragment>
+        { vec2 q_ = (vMapUv - vec2(0.2, 0.545))/vec2(0.52, 0.075); if (!gl_FrontFacing) q_.x = 1.0 - q_.x; if (NUM_FLIP) q_.x = 1.0 - q_.x; if (all(greaterThan(q_, vec2(0.0))) && all(lessThan(q_, vec2(1.0)))) { vec4 n_ = texture2D(uNum, q_); diffuseColor.rgb = mix(diffuseColor.rgb, n_.rgb/max(n_.a, 0.01), n_.a); } }`.replace('NUM_FLIP', 'false') : '#include <map_fragment>')
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         vec3 wn_ = normalize(vWn2); vec3 vd_ = normalize(vViewPosition); float eye_ = dot(normalize(mat3(viewMatrix)*wn_), vd_); float ls_ = dot(wn_, uSunD);
         // cloth glows when the sun is on the far side

@@ -88,16 +88,20 @@ export class Bay {
   readonly berthed: BerthedBoat[] = [];
   readonly houses: HouseSpec[] = [];
 
-  constructor(progress?: (f: number) => void) {
+  constructor(lazy = false) { if (!lazy) { this.rows(0, MAP_N); this.finish(); } }
+  /** Build in slices, so that a page can show progress. */
+  static async create(progress: (f: number) => void) {
+    const b = new Bay(true); for (let j = 0; j < MAP_N; j += 32) { b.rows(j, j + 32); progress(j / MAP_N); await new Promise((r) => setTimeout(r)); } b.finish(); return b;
+  }
+  private rows(j0: number, j1: number) {
     const n = MAP_N, m = this.map;
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    for (let j = j0; j < j1; j++) for (let i = 0; i < n; i++) {
       const x = ((i + 0.5) / n) * 2 * MAP_HALF - MAP_HALF, z = ((j + 0.5) / n) * 2 * MAP_HALF - MAP_HALF;
       const d = coast(x, z), k = (j * n + i) * 4;
       m[k] = elevation(x, z, d); m[k + 1] = 1; m[k + 2] = d; m[k + 3] = 0;
     }
-    this.buildMarina();
-    this.buildVillage();
   }
+  private finish() { this.buildMarina(); this.buildVillage(); }
 
   /** Bilinear map lookup. */
   sample(ch: 0 | 1 | 2, x: number, z: number) {

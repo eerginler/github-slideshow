@@ -23,6 +23,8 @@ export class CameraRig {
   private pos = new THREE.Vector3(); private look = new THREE.Vector3(); private hdg = 0; private fresh = true; private t = 0;
   constructor(readonly cam: THREE.PerspectiveCamera) {}
   set(id: CamId) { this.id = id; this.yaw = id === 'chase' ? 0.72 : 0; this.tilt = 0; this.zoom = 1; this.fresh = true; }
+  /** Jump to the target instead of gliding, after the yacht has been moved. */
+  snap() { this.fresh = true; }
   drag(dx: number, dy: number) { this.yaw -= dx * 0.005; this.tilt = clamp(this.tilt + dy * 0.004, -1.2, 1.2); }
   wheel(d: number) { this.zoom = clamp(this.zoom * Math.exp(d * 0.0011), 0.35, 6); }
   /** Camera is close enough to the wheel that the helmsman would block the view. */
@@ -45,9 +47,9 @@ export class CameraRig {
         const w = b.jib.angle > 0 ? -1 : 1, T = this.tell; boatLook(1.6, w * 1.35, 2.15, 0, 0); if (T) { L.copy(model.localToWorld(T.clone())); const v = L.clone().sub(P), q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -this.yaw); v.applyQuaternion(q); v.y -= this.tilt * v.length(); L.copy(P).add(v); }
         fov = 60 * clamp(this.zoom, 0.4, 1.4); break; }
       case 'bow': boatLook(5.25, 0, 2.6, Math.PI + this.yaw, 0.17 - this.tilt); fov = 68 * clamp(this.zoom, 0.5, 1.2); break;
-      case 'masthead': { P.copy(local(0.4, 0, 17.4)); const a = b.heading + this.yaw, e = clamp(-1.12 - this.tilt, -1.5, 0.3); L.set(P.x + Math.sin(a) * Math.cos(e), P.y + Math.sin(e), P.z - Math.cos(a) * Math.cos(e)); up.set(Math.sin(a), 0.6, -Math.cos(a)).normalize(); fov = 66 * clamp(this.zoom, 0.5, 1.2); break; }
+      case 'masthead': { P.copy(local(-1.9, 0, 19.6)); const a = b.heading + this.yaw, e = clamp(-1.3 - this.tilt, -1.5, 0.3); L.set(P.x + Math.sin(a) * Math.cos(e), P.y + Math.sin(e), P.z - Math.cos(a) * Math.cos(e)); up.set(Math.sin(a), 0.6, -Math.cos(a)).normalize(); fov = 58 * clamp(this.zoom, 0.5, 1.2); break; }
       case 'water': { const side = b.heel >= 0 ? 1 : -1, a = b.heading + side * 1.9 + this.yaw; orbit(a, 0.03 + Math.max(this.tilt, 0), 12.5 * this.zoom, 1.0); P.y = Math.max(P.y, waterAt(P.x, P.z) + 0.75); L.y = 3.0; fov = 52; break; }
-      case 'drone': orbit(this.t * 0.05 + this.yaw, clamp(0.42 + this.tilt, 0.04, 1.5), 48 * this.zoom, 3); near = 1; fov = 42; break;
+      case 'drone': orbit(this.t * 0.02 + this.yaw, clamp(0.42 + this.tilt, 0.04, 1.5), 48 * this.zoom, 3); near = 1; fov = 42; break;
       case 'top': P.set(b.x, 78 * this.zoom, b.z + 0.01); L.set(b.x, 0, b.z); up.set(0, 0, -1); near = 5; fov = 42; break;
     }
     if (this.id === 'chase' || this.id === 'drone') P.y = Math.max(P.y, waterAt(P.x, P.z) + 0.6);

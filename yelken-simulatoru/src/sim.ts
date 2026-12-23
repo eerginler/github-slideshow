@@ -16,10 +16,11 @@ export const FAIR: Conditions = { wind: 10, dir: 0, gust: 0.12, shift: 4, fetch:
 export interface Vessel {
   id: number; kind: 'sail' | 'motor' | 'ship'; x: number; z: number; heading: number; speed: number; length: number;
   /** rad; the vessel turns towards this */ target: number; heel: number; box: Obstacle; boom: number;
+  /** seconds to the next free change of course, for background traffic */ roam?: number;
 }
 export interface Mark extends Seamark { name?: string; active?: boolean }
 export interface Frame { t: number; d: Float32Array }
-const FIELDS = 24;
+const FIELDS = 31;
 
 export class Sim {
   readonly wind = new WindField(); readonly waves = new WaveField(); readonly env: Environment; readonly boat: Yacht;
@@ -35,6 +36,7 @@ export class Sim {
   /** reef in progress */ reefing: { to: 0 | 1 | 2; t: number } | null = null; hoisting: { to: 0 | 1; t: number } | null = null;
   onConditions: () => void = () => {}; onSay: (text: string) => void = () => {};
   windRamp: { to: number; rate: number } | null = null;
+  fenders = false;
 
   constructor(readonly bay: Bay) {
     this.waves.shelter = bay.shelter; this.baseObs = bay.obstacles.slice();
@@ -49,7 +51,7 @@ export class Sim {
   /** New exercise: clear marks, traffic, helpers and records. */
   clear() {
     this.marks = []; this.vessels = []; this.env.obstacles = this.baseObs.slice(); this.mob = { active: false, recovered: false, x: 0, z: 0, t0: 0, ring: false, rx: 0, rz: 0 };
-    this.autoMain = this.autoJib = false; this.jibCrew = true; this.holdHeading = null; this.helmInput = 0; this.reefing = this.hoisting = null; this.heaveTo = false; this.windRamp = null; this.watch.reset(); this.pilot.reset(); this.restartClock();
+    this.autoMain = this.autoJib = false; this.jibCrew = true; this.holdHeading = null; this.helmInput = 0; this.reefing = this.hoisting = null; this.heaveTo = false; this.fenders = false; this.windRamp = null; this.watch.reset(); this.pilot.reset(); this.restartClock();
     Object.assign(this.boat.c, { helm: 0, mainsheet: 0.3, jibsheet: 0.3, traveller: 0, vang: 0.5, reef: 0, jibUnfurl: 1, mainHoist: 1, throttle: 0, engineOn: false });
   }
   restartClock() { this.time = 0; this.frames = []; this.recT = 0; this.stats = { tacks: 0, gybes: 0, maxHeel: 0, dist: 0, effSum: 0, effN: 0 }; }
@@ -110,6 +112,11 @@ export class Sim {
     if (this.reefing) { const r = this.reefing; r.t += dt; const T = 9; c.mainHoist = r.t < T * 0.4 ? 1 - 0.28 * (r.t / (T * 0.4)) : 0.72 + 0.28 * clamp((r.t - T * 0.4) / (T * 0.6), 0, 1); if (r.t > T * 0.4) c.reef = r.to; if (r.t >= T) { c.mainHoist = 1; this.reefing = null; this.onSay(r.to ? `Reef ${r.to} is in. Trim the main again.` : 'Full main. Trim it again.'); } }
     if (this.hoisting) { const h = this.hoisting; h.t += dt / 8; c.mainHoist = h.to ? clamp(h.t, 0, 1) : clamp(1 - h.t, 0, 1); if (h.t >= 1) { this.hoisting = null; } }
     if ((this.idealT -= dt) <= 0) { this.idealT = 0.25; this.ideal = b.idealAngles(); }
+    for (const v of this.vessels) if (v.roam !== undefined && (v.roam -= dt) <= 0) {
+      // background traffic: keep to deep water, off the wind if sailing, and turn away from the student early
+      v.roam = 2; const b = this.boat, dx = v.x - b.x, dz = v.z - b.z, near = Math.hypot(dx, dz), ok = (h: number) => { for (const d of [60, 140, 240]) if (this.env.depth(v.x + Math.sin(h) * d, v.z - Math.cos(h) * d) < 6) return false; return v.kind !== 'sail' || Math.abs(wrapPi(this.wind.dirDeg * DEG - h)) > 46 * DEG; };
+      const threat = near < 130 && Math.sin(v.heading) * -dx + Math.cos(v.heading) * dz > 0; if (threat || !ok(v.target)) { let best = v.target, bs = -1e9; for (let i = 0; i < 24; i++) { const h = v.heading + (i * Math.PI) / 12; if (!ok(h)) continue; const away = near < 160 ? (Math.sin(h) * dx - Math.cos(h) * dz) / near : 0, sc = away * 2 - Math.abs(wrapPi(h - v.heading)) * 0.5; if (sc > bs) { bs = sc; best = h; } } v.target = best; }
+    }
     for (const v of this.vessels) { const e = wrapPi(v.target - v.heading); v.heading += clamp(e, -9 * DEG * dt, 9 * DEG * dt); v.x += Math.sin(v.heading) * v.speed * dt; v.z -= Math.cos(v.heading) * v.speed * dt; v.box.x = v.x; v.box.z = v.z; v.box.a = v.heading;
       const wa = wrapPi(this.wind.dirDeg * DEG - v.heading), up = Math.abs(wa); v.boom = -Math.sign(wa) * clamp((up / DEG - 35) * 0.72 + 6, 5, 78) * DEG; v.heel += (-Math.sign(wa) * (v.kind === 'sail' ? 17 * DEG * Math.sin(Math.min(up, 2.2)) * clamp(this.wind.speed / 6, 0, 1.4) : 0) - v.heel) * dt; }
     if (this.mob.active && !this.mob.recovered) { const d = this.wind.dirDeg * DEG, k = 0.012 * this.wind.speed; this.mob.x += (-Math.sin(d) * k + this.env.currentX) * dt; this.mob.z += (Math.cos(d) * k + this.env.currentZ) * dt; }
@@ -119,7 +126,9 @@ export class Sim {
   }
 
   // ---- recording and replay ----
-  private record() { const b = this.boat, c = b.c, d = new Float32Array(FIELDS); d.set([b.x, b.z, b.heading, b.heel, b.heave, b.pitch, b.u, b.v, b.rudder, b.main.angle, b.jib.angle, b.main.fill, b.jib.fill, b.main.luff, b.jib.luff, b.twa, b.tws, c.jibSide, c.mainHoist, c.jibUnfurl, c.reef, b.crewY, b.jib.alpha, this.waves.time]); this.frames.push({ t: this.time, d }); if (this.frames.length > 24000) this.frames.splice(0, 4000); }
+  private record() { const b = this.boat, c = b.c, d = new Float32Array(FIELDS); d.set([b.x, b.z, b.heading, b.heel, b.heave, b.pitch, b.u, b.v, b.rudder, b.main.angle, b.jib.angle, b.main.fill, b.jib.fill, b.main.luff, b.jib.luff, b.twa, b.tws, c.jibSide, c.mainHoist, c.jibUnfurl, c.reef, b.crewY, b.jib.alpha, this.waves.time, this.vessels[0]?.x ?? 0, this.vessels[0]?.z ?? 0, this.vessels[0]?.heading ?? 0, this.vessels[0] ? 1 : 0, this.mob.active ? 1 : 0, this.mob.x, this.mob.z]); this.frames.push({ t: this.time, d }); if (this.frames.length > 24000) this.frames.splice(0, 4000); }
+  /** Everything besides the yacht at time t: sea time, first vessel, casualty. */
+  replayWorld(t: number) { const F = this.frames; let lo = 0, hi = F.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (F[m].t <= t) lo = m; else hi = m; } const a = F[lo], b = F[hi], k = clamp((t - a.t) / (b.t - a.t || 1), 0, 1), L = (i: number) => a.d[i] + (b.d[i] - a.d[i]) * k; return { wave: L(23), vx: L(24), vz: L(25), vh: a.d[26], v: a.d[27] > 0.5, mob: a.d[28] > 0.5, mx: L(29), mz: L(30) }; }
   /** Pose `out` as the yacht was at time t. */
   replayInto(out: Yacht, t: number) {
     const F = this.frames; if (F.length < 2) return false; let lo = 0, hi = F.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (F[m].t <= t) lo = m; else hi = m; }

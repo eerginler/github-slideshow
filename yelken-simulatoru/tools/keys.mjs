@@ -1,0 +1,20 @@
+// node tools/keys.mjs lesson[,lesson] : sails whole lessons in the built page using only key presses, the way a person would
+import { createRequire } from 'node:module'; import { pathToFileURL } from 'node:url'; const { chromium } = createRequire(import.meta.url)('playwright');
+const b = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] }); const p = await b.newPage({ viewport: { width: 1280, height: 760 } }); const log = []; p.on('pageerror', (e) => log.push('ERR ' + e.stack)); await p.goto(pathToFileURL('dist/index.html').href, { waitUntil: 'domcontentloaded' }); await p.waitForFunction('window.sailing', null, { timeout: 60000 }); await p.evaluate(() => { window.sailing.loops = 1; });
+for (const id of process.argv[2].split(',')) {
+  await p.evaluate('sailing.menu()'); await p.locator(`#lesson-${id}`).click(); await p.locator('button:visible', { hasText: 'Go sailing' }).click();
+  const r = await p.evaluate((id) => {
+    const a = window.sailing, s = a.sim, D = Math.PI / 180, KN = 0.514444, down = new Set(), key = (k, on) => { if (on === down.has(k)) return; on ? down.add(k) : down.delete(k); window.dispatchEvent(new KeyboardEvent(on ? 'keydown' : 'keyup', { key: k })); }, tap = (k) => { window.dispatchEvent(new KeyboardEvent('keydown', { key: k })); window.dispatchEvent(new KeyboardEvent('keyup', { key: k })); };
+    const wrap = (x) => Math.atan2(Math.sin(x), Math.cos(x)), M = {}; let t = 0, trail = [], last = -1, pauses = 0; const b = s.boat;
+    // a person reacts about four times a second and allows for the swing of the boat
+    const steer = (h) => { const e = wrap(h * D - b.heading) - b.r * 1.3, want = e * 1.6, now = b.c.helm; key('d', want - now > 0.12); key('a', want - now < -0.12); }, twa = (v, sd) => steer(b.twd - sd * v), sheet = (g) => { const d = g - b.c.mainsheet; key('s', d > 0.03); key('w', d < -0.03); }, jib = (g) => { const d = g - b.c.jibsheet; key('q', d > 0.03); key('e', d < -0.03); }, gear = (g) => { const d = g - b.c.throttle; key('j', d > 0.06); key('n', d < -0.06); };
+    const sd = () => (b.twa > 0 ? 1 : -1); M.s = sd();
+    const act = { wind: (i) => { if (i < 5) twa([90, 130, 168, 62, 45][i], M.s); else if (i === 5) twa(0, M.s); else { if (!M.e) { M.e = 1; key('a', false); key('d', false); } if (Math.abs(b.twa) < 48 * D && !b.jibBacked && s.jibCrew) { s.jibCrew = false; tap('t'); } if (Math.abs(b.twa) > 50 * D) { if (b.jibBacked) { tap('t'); } twa(75, sd()); } } },
+      gybe: (i) => { const L = i >= 3 && i < 5 ? -M.s : i === 5 ? M.s : i === 6 ? M.s : i === 2 ? -M.s : M.s; if (i === 1 || i === 4 || i === 2 || i === 5) sheet(0.05); else if (i) sheet(0.85); twa(i === 2 || i === 5 ? 152 : i === 0 ? 160 : 155, L); },
+      trim: (i) => { const w = i === 0 ? b.c.mainsheet + 1 : b.sheetForMain(s.ideal.main); sheet(w); if (i >= 2) jib(b.sheetForJib(s.ideal.jib)); },
+      dock: (i) => { const sp = (k) => gear(Math.max(-0.6, Math.min(0.6, (k - b.u / KN) * 0.45 + k * 0.07))); if (i === 0) { if (!b.c.engineOn) tap('i'); sp(3); } else if (i === 1) { if (!s.fenders) tap('f'); } else if (i === 2) { steer(Math.max(-20, Math.min(20, (611 - b.x) * 2))); sp(3); } else { const dz = b.z + 876, off = b.x - 543.45, aim = Math.max(0, Math.min(60, dz * 0.32)); steer(Math.max(-42, Math.min(14, (aim - off) * 5))); sp(Math.max(-0.2, Math.min(2.2, dz * 0.05 + 0.05))); if (i === 4 && Math.abs(b.u) < 0.33 && Math.floor(t * 2) !== M.f) { M.f = Math.floor(t * 2); tap('l'); } } } }[id];
+    for (; t < 480 && a.mode === 'sail'; t += 1 / 30) { if (a.paused) { pauses++; a.resume(); } const i = a.run.i; if (i !== last) { trail.push(`${i}@${t.toFixed(0)}`); last = i; } if (Math.round(t * 30) % 7 === 0) act(i); a.tick(1 / 30); }
+    for (const k of [...down]) key(k, false); return `${id}: ${a.mode} after ${t.toFixed(0)} s, steps ${trail.join(' ')}, mistakes ${s.watch.list.map((m) => m.info.id).join() || 'none'}, stops ${pauses}, score ${a.results().score?.value}`;
+  }, id); console.log(r);
+}
+console.log(log.join('\n')); await b.close();

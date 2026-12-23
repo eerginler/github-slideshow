@@ -237,7 +237,7 @@ export class Ocean {
     m.matrixAutoUpdate = false; m.matrixWorldAutoUpdate = false;
     m.matrixWorld.copy(M).multiply(cam.matrixWorld).multiply(new THREE.Matrix4().makeScale(1, -1, 1));
     m.matrixWorldInverse.copy(m.matrixWorld).invert();
-    m.projectionMatrix.copy(cam.projectionMatrix);
+    m.projectionMatrix.copy(cam.projectionMatrix); m.projectionMatrix.elements[9] *= -1; // the image is flipped, so an off-centre view flips too
     // cut away everything below the water with an oblique near plane
     const pl = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.02).applyMatrix4(m.matrixWorldInverse), c = new THREE.Vector4(pl.normal.x, pl.normal.y, pl.normal.z, pl.constant), P = m.projectionMatrix.elements;
     const qx = (Math.sign(c.x) + P[8]) / P[0], qy = (Math.sign(c.y) + P[9]) / P[5], qw = (1 + P[10]) / P[14];

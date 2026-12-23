@@ -19,6 +19,7 @@ export class Run {
   i = 0; done = false; timer = 0; data: Record<string, any> = {}; prompt: Prompt | null = null; zone = false; notes: string[] = [];
   onStep: () => void = () => {}; onDone: () => void = () => {}; onSay: (t: string, tone?: 'good' | 'bad') => void = () => {};
   progress = 0;
+  /** Replaces the text of the step, for lessons whose situation changes. */ now: { say: string; why: string } | null = null;
   constructor(readonly lesson: Lesson, readonly s: Sim) {}
   begin() { this.lesson.setup(this.s, this); this.enter(); }
   get step() { return this.lesson.steps[this.i]; }
@@ -55,8 +56,8 @@ function startEncounter(s: Sim, L: Run, n: number) {
   L.prompt = { text: `${e.name}. You are on a collision course. What is your duty?`, options: [{ label: 'Give way', pick: () => answer(s, L, 'give') }, { label: 'Stand on', pick: () => answer(s, L, 'stand') }] };
 }
 function answer(s: Sim, L: Run, a: 'give' | 'stand') {
-  const e: Encounter = L.data.e; L.prompt = null; L.data.said = a; L.data.state = 'act';
-  if (a === e.duty) L.onSay(`Correct. ${e.rule}: ${e.why} ${e.hint}`, 'good'); else { s.watch.report('colreg', `${e.rule}: ${e.why}`); L.onSay(`No. ${e.rule}: ${e.why} ${e.hint}`, 'bad'); L.data.wrong = (L.data.wrong ?? 0) + 1; }
+  const e: Encounter = L.data.e; L.prompt = null; L.data.said = a; L.data.state = 'act'; L.now = { say: `${e.duty === 'give' ? 'You give way.' : 'You stand on.'} ${e.hint}`, why: `${e.rule}: ${e.why}` };
+  if (a === e.duty) L.onSay('Correct.', 'good'); else { s.watch.report('colreg', `${e.rule}: ${e.why}`); L.onSay(e.duty === 'give' ? 'No, you must give way here.' : 'No, you are the stand-on vessel here.', 'bad'); L.data.wrong = (L.data.wrong ?? 0) + 1; }
 }
 function runEncounter(s: Sim, L: Run, dt: number): number {
   const D = L.data, e: Encounter = D.e, v: Vessel = D.v, b = s.boat; if (D.state === 'ask') return D.n / ENCOUNTERS.length; D.t += dt;
@@ -189,9 +190,9 @@ export const LESSONS: Lesson[] = [
     cards: [{ h: 'Wind force grows with the square', p: 'From 12 to 20 knots the wind speed rises by two thirds, but the force almost triples. Heeled past about 25° the hull drags, the keel slips and the rudder lifts out.', fig: 'reef' }, { h: 'The procedure', p: 'Close reach. Ease the mainsheet until the main shakes. Lower the halyard, hook on the new tack, pull down the new clew, hoist, trim. Then roll in some genoa for balance. Reef early: it is easy at 16 knots and hard at 25.' }],
     setup: (s) => { s.clear(); s.setConditions(sea({ wind: 13, gust: 0.16, fetch: 7000, sky: 'squally' })); s.place(-250, 320, 55, 6); s.autoJib = true; s.watch.muted.add('luffing'); },
     steps: [
-      { say: 'Sail close-hauled to a close reach while the wind builds to 21 knots.', why: 'Watch the heel angle and the weight on the wheel.', ui: ['dial', 'main'], cam: 'chase', enter: (s) => { s.windRamp = { to: 21, rate: 0.28 }; }, test: (s) => (s.wind.speed / KN - 13) / 7.7 },
+      { say: 'Sail close-hauled to a close reach while the wind builds to 21 knots.', why: 'Watch the heel angle and the weight on the wheel.', ui: ['dial', 'main'], cam: 'chase', enter: (s) => { s.windRamp = { to: 21, rate: 0.28 }; s.watch.muted.add('overpowered').add('roundup'); }, test: (s) => (s.wind.speed / KN - 13) / 7.7 },
       { say: 'First aid: ease the mainsheet until heel stays under 24° for 6 seconds.', why: 'This works at once. It wastes sail, so it is a stopgap.', ui: ['main'], test: (s, L, dt) => L.hold(Math.abs(s.boat.heel) < 24 * DEG && kn(s) > 2.5, 6, dt) },
-      { say: 'Reef the main. Ease the sheet until the sail shakes, then press "Reef".', why: 'The sail only comes down when it is empty.', ui: ['main', 'reef'], cam: 'bow', test: (s) => (s.boat.c.reef >= 1 && !s.reefing ? 1 : s.reefing ? 0.3 + (0.6 * s.reefing.t) / 9 : 0) },
+      { say: 'Reef the main. Ease the sheet until the sail shakes, then press "Reef".', why: 'The sail only comes down when it is empty.', ui: ['main', 'reef'], cam: 'bow', enter: (s) => { s.watch.muted.delete('overpowered'); s.watch.muted.delete('roundup'); }, test: (s) => (s.boat.c.reef >= 1 && !s.reefing ? 1 : s.reefing ? 0.3 + (0.6 * s.reefing.t) / 9 : 0) },
       { say: 'Roll the genoa in to about 70% to balance her.', why: 'Too much genoa forward pushes the bow away from the wind.', ui: ['furl'], cam: 'chase', test: (s, L, dt) => L.hold(s.boat.c.jibUnfurl < 0.8 && s.boat.c.jibUnfurl > 0.35, 1, dt) },
       { say: 'Trim the main again and sail between 42° and 70° with less than 27° of heel, above 5 knots, for 12 seconds.', why: 'Same speed as before with less heel and a lighter wheel.', ui: ['main', 'dial'], test: (s, L, dt) => L.hold(between(twa(s), 40, 72) && Math.abs(s.boat.heel) < 27.5 * DEG && kn(s) > 4.9, 12, dt) },
     ],
@@ -222,10 +223,10 @@ export const LESSONS: Lesson[] = [
     setup: (s) => { s.clear(); s.setConditions(sea({ wind: 7, gust: 0.1, shift: 3, fetch: 2500 })); Object.assign(s.boat.c, { mainHoist: 0, jibUnfurl: 0 }); s.place(MARINA.entrance.x + 2, MARINA.southZ + 75, 0, 0.6); Object.assign(s.boat.c, { mainsheet: 0, jibsheet: 0 }); s.boat.main.angle = 0; s.marks = [{ x: MARINA.berth.x + 0.1, z: MARINA.berth.z, kind: 'pin', name: 'Your berth', active: true }]; },
     steps: [
       { say: 'Start the engine and put it slow ahead.', why: 'Drag the throttle or use the keys. Neutral is in the middle.', ui: ['engine'], cam: 'chase', test: (s) => (s.boat.c.engineOn && s.boat.prop > 0.12 ? 1 : s.boat.c.engineOn ? 0.5 : 0) },
-      { say: 'Put the fenders out, port side.', why: 'Do it outside, while there is time.', ui: ['fender'], test: (s) => ((s as any).fenders ? 1 : 0) },
+      { say: 'Put the fenders out, port side.', why: 'Do it outside, while there is time.', ui: ['fender'], test: (s) => (s.fenders ? 1 : 0) },
       { say: 'Enter the harbour between the red and green lights, at 4 knots or less.', why: 'Red to port, green to starboard when entering, in the region A buoyage system used in Europe.', ui: ['wheel', 'engine'], enter: (_s, L) => { L.data.fast = 0; }, test: (s, L, dt) => { const b = s.boat; if (b.z < MARINA.southZ + 10 && kn(s) > 4.4) L.data.fast += dt; return b.z < MARINA.southZ - 14 ? 1 : clamp((MARINA.southZ + 75 - b.z) / 90, 0, 0.98); } },
       { say: 'Approach the marked berth on the east side of the visitors\' pontoon, below 2.5 knots.', why: 'The pontoon will be on your port side. Go to neutral early; she carries her way for a long distance.', ui: ['engine', 'map'], test: (s) => { const b = s.boat, d = Math.hypot(b.x - MARINA.berth.x, b.z - MARINA.berth.z); return d < 16 && kn(s) < 2.6 ? 1 : clamp(1 - d / 170, 0, 0.95); } },
-      { say: 'Stop alongside, less than 1.5 m off, and press "Make fast".', why: 'A short burst astern stops her and walks the stern to port, towards the pontoon.', ui: ['engine', 'lines'], cam: 'drone', test: (s) => (s.lines ? 1 : clamp(1 - Math.abs(s.boat.x - 1.72 - 541.5) / 14, 0, 0.9)) },
+      { say: 'Stop alongside, less than 1.5 m off, and press "Make fast".', why: 'A short burst astern stops her and walks the stern to port, towards the pontoon.', ui: ['engine', 'lines'], cam: 'top', test: (s) => (s.lines ? 1 : clamp(1 - Math.abs(s.boat.x - 1.72 - 541.5) / 14, 0, 0.9)) },
     ],
     quiz: [
       { q: 'A right-handed propeller going astern pulls the stern to…', a: ['starboard', 'port', 'neither side', 'windward'], ok: 1, why: 'That is why coming port side to is easier on this boat.' },
