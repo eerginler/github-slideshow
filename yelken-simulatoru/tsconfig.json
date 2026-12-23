@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    "target": "ES2022", "module": "ESNext", "moduleResolution": "bundler", "strict": true,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"], "types": ["vite/client", "node"], "skipLibCheck": true,
+    "noUnusedLocals": false, "noImplicitOverride": true, "useDefineForClassFields": true
+  },
+  "include": ["src", "tests", "tools"]
+}
