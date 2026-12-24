@@ -15,6 +15,8 @@ npm run polar      # speed table of the simulated yacht
 
 It needs WebGL 2 and hardware acceleration. The first version is made for a computer with a keyboard; it opens on a phone, but the layout there is basic.
 
+Graphics start at a level guessed from the graphics card: Basic without hardware acceleration, Low for built-in graphics, Medium or High otherwise. If the driver drops the picture, or the picture turns black, the 3D view restarts one level lighter and the exercise carries on. Pause, Settings shows the level, frame rate, graphics card and number of restarts.
+
 ## Lessons
 
 1. Wind and points of sail

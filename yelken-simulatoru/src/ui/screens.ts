@@ -50,8 +50,9 @@ export class Screens {
 
   settings(back: () => void) {
     const a = this.app, vol = new Slider({ id: 'volume', label: 'Sound volume', min: 0, max: 1, get: () => a.set.volume, set: (v) => { a.set.muted = false; a.option('volume', v); }, text: (v) => `${Math.round(v * 100)}%` });
-    this.show('modal wide', true, h('h2', {}, 'Settings'), segment('quality', 'Graphics', [['auto', 'Automatic'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']], () => a.set.quality, (v) => a.option('quality', v)).el, h('p.dim', {}, `Now running at ${a.stage.q.name} quality. The picture gets softer when the computer cannot keep up.`),
-      toggle('coach', 'Coach', 'One-line hints and green marks for the best trim', () => a.set.coach, (v) => a.option('coach', v)), toggle('pause', 'Pause when I make a new mistake', 'Serious mistakes stop the clock and are explained', () => a.set.pause, (v) => a.option('pause', v)), toggle('centre', 'Wheel returns to centre', 'Turn off to leave the rudder where you put it', () => a.set.centre, (v) => a.option('centre', v)), vol.el, h('div.row.big', {}, button('main', 'Done', back))); this.tick = () => vol.refresh();
+    const line = () => `Now: ${a.stage.q.name} quality, picture size ${Math.round(a.stage.renderScale * 100)}%, ${Math.round(a.fps)} frames a second, on ${a.stage.gpu}.${a.fails ? ` Restarted ${a.fails} time${a.fails > 1 ? 's' : ''}: ${a.lastFail}.` : ''}`, now = h('p.dim', {}, line());
+    this.show('modal wide', true, h('h2', {}, 'Settings'), segment('quality', 'Graphics', [['auto', 'Automatic'], ['basic', 'Basic'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']], () => a.set.quality, (v) => a.option('quality', v)).el, now,
+      toggle('coach', 'Coach', 'One-line hints and green marks for the best trim', () => a.set.coach, (v) => a.option('coach', v)), toggle('pause', 'Pause when I make a new mistake', 'Serious mistakes stop the clock and are explained', () => a.set.pause, (v) => a.option('pause', v)), toggle('centre', 'Wheel returns to centre', 'Turn off to leave the rudder where you put it', () => a.set.centre, (v) => a.option('centre', v)), vol.el, h('div.row.big', {}, button('main', 'Done', back))); let n = 0; this.tick = () => { vol.refresh(); if (++n % 20 === 0) now.textContent = line(); };
   }
 
   private weather() {

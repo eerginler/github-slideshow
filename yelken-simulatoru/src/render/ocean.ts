@@ -76,7 +76,7 @@ void main(){
   // from far away only facets that face the viewer are seen
   N = normalize(mix(N, normalize(N + V*vec3(1.0,0.0,1.0)*0.17*sqrt(mss)*4.0), far));
   float nv = max(dot(N, V), 0.02);
-  float F = 0.02 + 0.98*pow(1.0 - nv, 5.0)/(1.0 + 14.0*lost*far + 2.0*sqrt(lost));
+  float F = 0.02 + 0.98*pow(max(1.0 - nv, 0.0), 5.0)/(1.0 + 14.0*lost*far + 2.0*sqrt(lost));
   vec3 R = reflect(-V, N); R.y = abs(R.y) + 0.004 + sqrt(lost)*0.6*far; R = normalize(R);
   vec3 refl = textureLod(uSky, skyUV(R), clamp(1.0 + 22.0*sqrt(lost), 0.0, 5.5)).rgb;
   if (uHasRefl > 0.5) { vec2 ru = gl_FragCoord.xy/uRes; ru.y = 1.0 - ru.y;
@@ -98,7 +98,7 @@ void main(){
   vec3 col = mix(body, refl, F);
   // sun glitter
   vec3 H = normalize(V + uSun); float nh = max(dot(N,H), 0.0), a2 = clamp(lost*2.0 + 0.00025, 0.00025, 0.2);
-  float fr = 0.02 + 0.98*pow(1.0 - max(dot(V,H),0.0), 5.0);
+  float fr = 0.02 + 0.98*pow(clamp(1.0 - dot(V,H), 0.0, 1.0), 5.0);
   col += uSunCol*min(ggx(nh, a2)*fr*0.25/max(nv, 0.12), 55.0)*max(N.y*uSun.y+0.1, 0.0)*smoothstep(-0.02, 0.05, uSun.y);
   // foam: whitecaps where the surface folds, wake, and surf on the shore
   float tx = texture(uFoam, vRest*0.21).r, tx2 = texture(uFoam, vRest*0.067 + 0.3).r;
@@ -122,7 +122,7 @@ void main(){
   // haze towards the horizon
   float fog = 1.0 - exp(-pow(dist*uFogP.x, 1.15)); vec3 hz = textureLod(uSky, vec2(atan(-V.x, V.z)*0.15915494 + 0.5, 0.075), 3.0).rgb;
   col = mix(col, hz, clamp(fog, 0.0, 1.0)*0.96);
-  o = vec4(col, 1.0);
+  o = vec4(min(max(col, vec3(0.0)), vec3(400.0)), 1.0); // max() also turns an invalid number into 0
 }`.replace('float surfW = max(uWaveRms(), 0.05);\n', '');
 
 /** Lacy foam pattern, tileable. */
@@ -179,7 +179,7 @@ export class Ocean {
 
   constructor(private r: THREE.WebGLRenderer, private bay: Bay, sky: Sky, wake: Wake, q: Quality) {
     const floatOK = !!r.extensions.get('EXT_color_buffer_float') && !q.mobile;
-    const an = Math.min(8, r.capabilities.getMaxAnisotropy());
+    const an = Math.min(q.name === 'basic' ? 2 : q.name === 'low' ? 4 : 8, r.capabilities.getMaxAnisotropy());
     this.c0 = new FFTCascade(q.fft, Ocean.L0, floatOK, an); this.c1 = new FFTCascade(q.fft, Ocean.L1, floatOK, an);
     this.half = new Uint16Array(bay.map.length);
     this.map = new THREE.DataTexture(this.half, MAP_N, MAP_N, THREE.RGBAFormat, THREE.HalfFloatType);

@@ -25,6 +25,9 @@ export class Stage {
   private sun = new THREE.DirectionalLight(0xffffff, 3); private composer: EffectComposer; private bloom: UnrealBloomPass | null = null; private renderPass: RenderPass;
   private insetRT: THREE.WebGLRenderTarget; private insetOut = new OutputPass(); private ox = 0; private oy = 0; private wx = 0; private wy = 0; private w = 1; private h = 1; private scale = 1; private times: number[] = [];
   private preset: SkyPreset = SKIES.afternoon; private wasBaking = false; private windFrom = NaN; private dressed = false; autoScale = true; /** consecutive checks that stayed too slow even at the smallest picture size */ slow = 0;
+  /** The graphics driver dropped the picture, or the picture has gone black. */
+  onFail: (why: 'lost' | 'black') => void = () => {}; private dead = false;
+  get gpu() { const gl = this.renderer.getContext(), e = gl.getExtension('WEBGL_debug_renderer_info'); return String(gl.getParameter(e ? e.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? 'unknown'); }
   onProgress: (f: number, what: string) => void = () => {};
 
   constructor(canvas: HTMLCanvasElement, private bay: Bay, quality?: Quality['name']) {
@@ -40,7 +43,9 @@ export class Stage {
     this.berthed();
     const rt = new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType, samples: this.q.msaa }); this.composer = new EffectComposer(r, rt); this.renderPass = new RenderPass(this.scene, this.rig.cam); this.composer.addPass(this.renderPass);
     if (this.q.bloom) { this.bloom = new UnrealBloomPass(new THREE.Vector2(16, 16), 0.16, 0.55, 1.35); this.composer.addPass(this.bloom); } this.composer.addPass(new OutputPass());
-    this.insetRT = new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType, samples: 2 }); this.insetOut.renderToScreen = true;
+    if (this.bloom) { const m = this.bloom.materialHighPassFilter, a = 'texture2D( tDiffuse, vUv )'; if (!m.fragmentShader.includes(a)) console.warn('bloom guard not applied'); m.fragmentShader = m.fragmentShader.replace(a, `min( max( ${a}, vec4( 0.0 ) ), vec4( 60.0 ) )`); } // one invalid pixel would otherwise be smeared over the whole picture
+    canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); if (!this.dead) this.onFail('lost'); });
+    this.insetRT = new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType, samples: this.q.msaa ? 2 : 0 }); this.insetOut.renderToScreen = true;
   }
 
   private berthed() {
@@ -83,8 +88,23 @@ export class Stage {
     const cam = this.rig.cam; this.yacht.helmsman.visible = !this.rig.aboardAft; this.ocean.update(waves, wind, this.wake, cam);
     r.getDrawingBufferSize(this.ocean.mat.uniforms.uRes.value); const flat = this.rig.id === 'top';
     this.ocean.mat.uniforms.uHasRefl.value = this.ocean.reflRT && !flat ? 1 : 0; if (!flat) { const vis = this.vectors.group.visible; this.vectors.group.visible = false; this.ocean.renderReflection(this.scene, cam, [this.ocean.mesh, this.sky.dome], r.domElement.width, r.domElement.height, this.q.reflection); this.vectors.group.visible = vis; }
-    this.composer.render(dt);
+    this.composer.render(dt); this.lookForBlack(dt);
     if (this.insetOn) this.renderInset(b, dt, at, waves, wind);
+  }
+
+  private pbo: WebGLBuffer | null = null; private fence: WebGLSync | null = null; private row = new Uint8Array(0); private lookT = 1; private black = 0;
+  /** Now and then fetch one row of the finished picture, without waiting for it, and check that it is not black. */
+  private lookForBlack(dt: number) {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    if (this.fence) {
+      const s = gl.clientWaitSync(this.fence, 0, 0); if (s === gl.TIMEOUT_EXPIRED) return; gl.deleteSync(this.fence); this.fence = null; if (s === gl.WAIT_FAILED) return;
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo); gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.row); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      let n = 0; for (let i = 0; i < this.row.length; i += 4) if (this.row[i] + this.row[i + 1] + this.row[i + 2] === 0) n++;
+      this.black = n * 4 > this.row.length * 0.6 ? this.black + 1 : 0; if (this.black >= 2) { this.black = 0; this.onFail('black'); } return;
+    }
+    if ((this.lookT -= dt) > 0 || !this.sky.ready) return; this.lookT = this.black ? 0.3 : 1.5;
+    const w = gl.drawingBufferWidth, y = Math.floor(gl.drawingBufferHeight * 0.55); if (this.row.length !== w * 4) this.row = new Uint8Array(w * 4); this.pbo ??= gl.createBuffer();
+    this.renderer.setRenderTarget(null); this.renderer.state.bindFramebuffer(gl.READ_FRAMEBUFFER, null); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo); gl.bufferData(gl.PIXEL_PACK_BUFFER, w * 4, gl.STREAM_READ); gl.readPixels(0, y, w, 1, gl.RGBA, gl.UNSIGNED_BYTE, 0); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); this.fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush();
   }
 
   private renderInset(b: Yacht, dt: number, at: (x: number, z: number) => number, waves: WaveField, wind: WindField) {
@@ -98,6 +118,6 @@ export class Stage {
   }
   /** No-go sector painted on the water: wind direction in degrees, opacity 0..1. */
   zone(b: Yacht, opacity: number) { const u = this.ocean.mat.uniforms, a = b.twd * DEG; u.uBoatP.value.set(b.x, b.z); u.uZone.value.set(Math.sin(a), -Math.cos(a), Math.cos(40 * DEG), opacity); }
-  dispose() { this.composer.dispose(); this.renderer.dispose(); this.renderer.forceContextLoss(); }
+  dispose() { this.dead = true; this.composer.dispose(); this.renderer.dispose(); this.renderer.forceContextLoss(); }
   recentre(x: number, z: number) { this.wake.clear(this.renderer, x, z); }
 }

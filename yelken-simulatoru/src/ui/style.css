@@ -39,6 +39,9 @@ button[aria-pressed=true] kbd{background:none;color:#fff;border-color:#ffffff70}
 .meter{height:6px;background:#ffffff30;max-width:520px;border-radius:3px;overflow:hidden}
 .meter i{display:block;height:100%;width:0;background:#fff}
 
+.veil{position:absolute;inset:0;z-index:8;display:flex;flex-direction:column;gap:16px;align-items:center;justify-content:center;background:#0b3b49e0;color:#fff;font:600 20px/1.35 var(--cond);text-align:center;padding:24px}
+.veil p{max-width:34ch}
+
 /* ---- sailing */
 .hud{position:absolute;inset:0;pointer-events:none}
 .hud>*>*{pointer-events:auto}

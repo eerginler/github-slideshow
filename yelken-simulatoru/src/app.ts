@@ -5,14 +5,14 @@ import { MARINA } from './world/bay';
 import { Stage } from './render/scene';
 import { SKIES } from './render/sky';
 import { CAMERAS, type CamId } from './render/cameras';
-import type { Quality } from './render/quality';
+import { LEVELS, type Quality } from './render/quality';
 import { FAIR, Sim, type Conditions } from './sim';
 import { LESSONS, Run, score, type Lesson } from './lessons/lessons';
 import type { Mistake } from './lessons/mistakes';
 import { Audio } from './audio/audio';
 import { Hud } from './ui/hud';
 import { Chart } from './ui/chart';
-import { store } from './ui/dom';
+import { h, store } from './ui/dom';
 import { Screens } from './ui/screens';
 
 export interface Settings { quality: 'auto' | Quality['name']; coach: boolean; pause: boolean; centre: boolean; volume: number; muted: boolean; wind: boolean; forces: boolean; zone: boolean }
@@ -34,14 +34,14 @@ export class App {
   }
   // ---- stage
   makeStage() {
-    const old = document.getElementById('sea') as HTMLCanvasElement, c = document.createElement('canvas'); c.id = 'sea'; c.setAttribute('aria-label', '3D view of the yacht'); old.replaceWith(c); this.stage?.dispose(); this.stage = new Stage(c, this.bay, this.set.quality === 'auto' ? store.get<Quality['name'] | undefined>('autoq', undefined) : this.set.quality); this.pointer(c); this.resize(); this.dress(); this.stage.rig.set('chase'); this.options();
+    const old = document.getElementById('sea') as HTMLCanvasElement, c = document.createElement('canvas'); c.id = 'sea'; c.setAttribute('aria-label', '3D view of the yacht'); old.replaceWith(c); this.stage?.dispose(); this.stage = new Stage(c, this.bay, this.set.quality === 'auto' ? store.get<Quality['name'] | undefined>('level', undefined) : this.set.quality); this.stage.onFail = (w) => this.failed(w); this.pointer(c); this.resize(); this.dress(); this.stage.rig.set('chase'); this.options();
   }
   private dress() { this.stage?.setConditions(SKIES[this.sim.cond.sky] ?? SKIES.afternoon, this.sim.waves, this.sim.cond.dir); }
   private resize() { this.stage.resize(innerWidth, innerHeight); this.frameUp(true); }
   /** Keep the yacht clear of whatever panel is open. */
   frameUp(now = false) { const w = innerWidth, sm = w < 760; if (this.mode === 'menu') this.stage.shift(sm ? 0 : 250 / w, sm ? -0.32 : 0, now); else if (this.mode === 'brief') this.stage.shift(sm ? 0 : Math.min(390 / w, 0.5), 0, now); else this.stage.shift(0, sm && innerHeight > w ? -0.17 : innerHeight < 520 ? -0.05 : -0.085, now); }
   private options() { this.stage.vectors.wind = this.set.wind; this.stage.vectors.forces = this.set.forces; this.audio.volume = this.set.muted ? 0 : this.set.volume; this.sim.selfCentre = this.set.centre; }
-  option<K extends keyof Settings>(k: K, v: Settings[K]) { this.set[k] = v; store.set('settings', this.set); if (k === 'quality') { this.makeStage(); this.camera(this.stage.rig.id); } this.options(); }
+  option<K extends keyof Settings>(k: K, v: Settings[K]) { this.set[k] = v; store.set('settings', this.set); if (k === 'quality') { store.set('level', undefined); void this.rebuild(null, 'Changing the graphics'); } this.options(); }
 
   // ---- state
   get live() { return this.mode === 'sail' && !this.paused && !this.replaying; }
@@ -131,7 +131,7 @@ export class App {
 
   // ---- frame
   /** Advance simulation time by dt in fixed-size slices, then draw once. */
-  frame = (now: number) => { requestAnimationFrame(this.frame); if (this.loops) return; const dt = this.last ? clamp((now - this.last) / 1000, 0, 0.1) : 1 / 60; this.last = now; this.fps += (1 / Math.max(dt, 0.001) - this.fps) * 0.05; this.tick(dt); this.draw(dt); };
+  frame = (now: number) => { requestAnimationFrame(this.frame); if (this.loops || this.busy) { this.last = 0; return; } const dt = this.last ? clamp((now - this.last) / 1000, 0, 0.1) : 1 / 60; this.last = now; this.fps += (1 / Math.max(dt, 0.001) - this.fps) * 0.05; this.tick(dt); this.draw(dt); };
   private simDt = 0;
   tick(dt: number) {
     const s = this.sim; this.simDt = 0; const run = this.live && !this.run?.prompt, demo = this.mode === 'menu';
@@ -140,9 +140,25 @@ export class App {
     const n = Math.max(1, Math.ceil(dt * 60 - 0.05)), h = dt / n; for (let i = 0; i < n; i++) { if (run) this.held(h); s.step(h); if (demo) s.frames.length = 0; if (this.run && run) { this.run.tick(h); if (this.mode !== 'sail' || this.paused || this.run.prompt) break; } this.simDt += h; }
     if (Math.abs(s.boat.x - this.px) + Math.abs(s.boat.z - this.pz) > 25) this.jump(); this.px = s.boat.x; this.pz = s.boat.z;
   }
-  /** Step down when even the smallest picture is too slow: silently in the menu, with a hint while sailing. */
-  private slowCheck() { const st = this.stage; if (st.slow < 2) return; st.slow = 0; const L: Quality['name'][] = ['low', 'medium', 'high', 'ultra'], i = L.indexOf(st.q.name); if (i === 0) return; if (this.set.quality === 'auto') { store.set('autoq', L[i - 1]); if (this.mode === 'menu' || this.mode === 'brief') { this.makeStage(); this.jump(); return; } } if (!this.warned) { this.warned = true; this.hud.say('This computer is struggling with the picture. Pause and choose a lower graphics setting.'); } }
-  private warned = false;
+  /** Step down when even the smallest picture is too slow. */
+  private slowCheck() {
+    const st = this.stage; if (st.slow < 2) return; st.slow = 0; const i = LEVELS.indexOf(st.q.name); if (i === 0) return;
+    if (this.set.quality === 'auto') void this.rebuild(LEVELS[i - 1], 'Choosing lighter graphics for this computer'); else if (!this.warned) { this.warned = true; this.hud.say('This computer is struggling with the picture. Choose a lower graphics setting under Pause, Settings.'); }
+  }
+  private warned = false; private busy = false; /** times the picture had to be restarted, shown in the settings */ fails = 0; lastFail = '';
+  /** The picture was lost or went black: start it again, one level lighter, and carry on where the student was. */
+  private failed(why: 'lost' | 'black') {
+    if (this.busy) return; this.fails++; this.lastFail = why === 'lost' ? 'the graphics driver stopped' : 'the picture went black'; const next = LEVELS[Math.max(0, LEVELS.indexOf(this.stage.q.name) - 1)]; this.set.quality = 'auto'; store.set('settings', this.set);
+    if (this.fails > 5) this.veil('The picture keeps failing on this computer. Update the graphics driver, close other programs, or try another browser.', true); else void this.rebuild(next, why === 'lost' ? 'The graphics driver stopped. Restarting with lighter graphics' : 'The picture was lost. Restarting with lighter graphics');
+  }
+  private veilEl: HTMLElement | null = null;
+  private veil(text: string | null, reload = false) { this.veilEl?.remove(); this.veilEl = null; if (text === null) return; this.busy = true; this.veilEl = h('div.veil', { role: 'status' }, h('p', {}, text), reload ? h('button.main', { type: 'button', onclick: () => location.reload() }, 'Reload') : null); this.root.append(this.veilEl); }
+  /** Replace the 3D view while everything else, the exercise included, waits. */
+  async rebuild(level: Quality['name'] | null, text: string) {
+    if (this.busy) return; const cam = this.stage.rig.id, yaw = this.stage.rig.yaw, wait = (ms: number) => new Promise((r) => setTimeout(r, ms)); if (level) store.set('level', level); this.veil(text);
+    for (let n = 0; ; n++) { await wait(n ? 2500 : 150); try { this.makeStage(); break; } catch (e) { console.warn(e); if (n >= 2) { this.veil('The graphics driver is not answering. Reload the page, or restart the browser.', true); return; } } }
+    while (!this.stage.bakeStep(1)) await wait(0); this.camera(cam); this.stage.rig.yaw = yaw; this.frameUp(true); this.jump(); this.last = 0; this.veil(null); this.busy = false;
+  }
   draw(dt: number) {
     this.slowCheck(); const s = this.sim, st = this.stage, b = this.shown, own = { x: b.x, z: b.z, heading: b.heading, speed: b.u, length: 10.4, beam: 3.3, churn: Math.max(0, b.prop) * (this.replaying ? 0 : 1) }; const at = (x: number, z: number) => s.waves.height(x, z);
     if (this.replaying) { const w = s.replayWorld(this.replaying.t); s.waves.time = w.wave; st.actors.update(s, dt, at, b); st.actors.replay(w, at, b); } else st.actors.update(s, dt, at, b);

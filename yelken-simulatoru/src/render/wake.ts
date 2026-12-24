@@ -4,6 +4,7 @@ import { Pass } from './fft';
 const FS = /* glsl */ `
 uniform sampler2D uPrev; uniform vec2 uShift; uniform float uTexel, uC2, uDt; in vec2 vUv; out vec4 o;
 const int MAXB = 6;
+float sq(float x){ return x*x; } // pow() of a negative number is undefined and gives NaN on some graphics cards
 uniform vec4 uBoat[MAXB]; // x, z (metres from centre), sin, cos of heading
 uniform vec4 uMove[MAXB]; // speed, length, beam, turbulence
 uniform int uCount; uniform float uSize;
@@ -23,16 +24,16 @@ void main(){
     vec4 B = uBoat[i], M = uMove[i]; vec2 d = p - B.xy;
     float f = d.x*B.z - d.y*B.w, s = d.x*B.w + d.y*B.z; // forward, starboard
     float L = M.y*0.5, sp = abs(M.x), sg = M.x < 0.0 ? -1.0 : 1.0;
-    float bow = exp(-(pow(f - sg*L*0.86, 2.0) + s*s*1.6)*0.9), stern = exp(-(pow(f + sg*L*0.93, 2.0)*0.8 + s*s*0.6)*0.8);
+    float bow = exp(-(sq(f - sg*L*0.86) + s*s*1.6)*0.9), stern = exp(-(sq(f + sg*L*0.93)*0.8 + s*s*0.6)*0.8);
     float k = min(sp*sp, 18.0);
     h += (bow*0.00021 - stern*0.00021) * k * uDt*60.0;
     // foam along the waterline and in the turbulent stern wake
     float half_ = M.z*0.5*(1.0 - 0.75*pow(clamp((f/L+1.0)*0.5,0.0,1.0), 3.0));
-    float side = exp(-pow((abs(s) - half_ - 0.12)*4.5, 2.0)) * step(abs(f), L*0.97);
+    float side = exp(-sq((abs(s) - half_ - 0.12)*4.5)) * step(abs(f), L*0.97);
     float jag = fract(sin(dot(floor(p*5.0), vec2(12.98,78.23)) + uDt*913.0*fract(c.a*77.0+0.13)) * 43758.5);
     foam += side * smoothstep(1.3, 4.0, sp) * (0.35 + 0.65*smoothstep(-L, L, f)) * uDt * 2.6 * (0.4 + jag);
     foam += stern * (smoothstep(0.9, 4.2, sp)*3.0 + M.w*3.5) * uDt * (0.25 + 1.2*jag);
-    slick = max(slick, exp(-(pow((f + L*0.8)*0.7, 2.0) + pow(s/M.z*1.7, 4.0))) * smoothstep(0.3, 1.5, sp));
+    slick = max(slick, exp(-(sq((f + L*0.8)*0.7) + sq(sq(s/M.z*1.7)))) * smoothstep(0.3, 1.5, sp));
     // hull footprint is free of foam
     float in_ = smoothstep(0.1, -0.1, abs(s) - half_ + 0.1) * step(abs(f), L*0.94);
     foam *= 1.0 - in_*0.9;

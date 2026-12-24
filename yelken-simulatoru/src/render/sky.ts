@@ -44,13 +44,13 @@ float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
 float cloud(vec3 p, bool fine){
   float h = (p.y - H0)/(H1 - H0); if (h < 0.0 || h > 1.0) return 0.0;
   vec3 q = p/6200.0;
-  float w = texture(uNoise, vec3(q.xz*0.42 + 0.13, 0.37)).r;            // weather
-  float base = texture(uNoise, q*1.35).r*0.62 + texture(uNoise, q*3.1 + 0.3).r*0.38;
+  float w = textureLod(uNoise, vec3(q.xz*0.42 + 0.13, 0.37), 0.0).r;            // weather
+  float base = textureLod(uNoise, q*1.35, 0.0).r*0.62 + textureLod(uNoise, q*3.1 + 0.3, 0.0).r*0.38;
   float cov = mix(0.72, 0.28, uCover) - (w-0.5)*0.55;
   float prof = smoothstep(0.0, 0.07, h)*(1.0 - smoothstep(0.25, 1.0, h));
   float d = base*prof - cov*mix(0.62, 1.0, h);
   if (d <= 0.0 || !fine) return max(d, 0.0)*5.0;
-  float e = texture(uNoise, q*9.7).r*0.6 + texture(uNoise, q*23.0).r*0.4;
+  float e = textureLod(uNoise, q*9.7, 0.0).r*0.6 + textureLod(uNoise, q*23.0, 0.0).r*0.4;
   return max(d - (1.0-e)*0.13*(1.0 - 0.4*h), 0.0)*7.0;
 }
 float hg(float m, float g){ return 0.0796*(1.0-g*g)/pow(1.0+g*g-2.0*g*m, 1.5); }
@@ -222,7 +222,7 @@ export class Sky {
     const s = new THREE.Scene(), d = this.dome.clone(); (d.material as THREE.ShaderMaterial).uniforms.uDisc.value = 0; s.add(d);
     const sea = new THREE.Mesh(new THREE.SphereGeometry(9, 32, 12, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), new THREE.MeshBasicMaterial({ side: THREE.BackSide, color: this.zenith.clone().multiplyScalar(0.45).add(new THREE.Color(0.01, 0.04, 0.055)) }));
     s.add(sea);
-    this.envRT?.dispose(); this.envRT = this.pm.fromScene(s, 0, 0.1, 100); this.env = this.envRT.texture;
+    this.envRT?.dispose(); this.envRT = this.pm.fromScene(s, 0, 0.1, 100); this.env = this.envRT.texture; sea.geometry.dispose(); sea.material.dispose();
     (this.dome.material as THREE.ShaderMaterial).uniforms.uDisc.value = 1;
   }
 }
